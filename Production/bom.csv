@@ -1,0 +1,9 @@
+﻿Designator,Footprint,Quantity,Value,LCSC Part #
+"D1, D2",D_DO-35_SOD27_P10.16mm_Horizontal,2,1N5227B,
+J1,PinHeader_1x03_P2.54mm_Horizontal,1,MODE,
+J2,C64_EXPANSION_PORT,1,C64 EXP PORT,
+J3,UJ2-BH-BL1-TH,1,USB,
+U1,DIP-28_W15.24mm_Socket_LongPads,1,28C64,
+U2,DIP-14_W7.62mm_Socket_LongPads,1,74LS32,
+U3,DIP-20_W7.62mm_Socket_LongPads,1,74LS273,
+U4,DIP-14_W7.62mm_Socket_LongPads,1,74LS74,
