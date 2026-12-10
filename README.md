@@ -24,6 +24,7 @@ A non-invasive **Commodore 64** expansion port cartridge that lets the machine's
   - [Verifying your setup](#verifying-your-setup)
   - [x128 (C128 native mode)](#x128-c128-native-mode)
   - [VIC-20 (xvic)](#vic-20-xvic)
+- [MiSTer (untested)](#mister-untested)
 - [Software](#software)
 - [CAD](#cad)
 - [Production](#production)
@@ -62,6 +63,9 @@ to C128: the cartridge then runs in native C128 mode and reports all 91 keys. Se
 
 If a particular C128 does not autostart, power on while holding the **C=** key to
 force C64 mode.
+
+The USB side is meant for VICE. A MiSTer FPGA running its C64 core can also act
+as the host, with some key differences; see [MiSTer](#mister-untested).
 
 ## Quick Start
 
@@ -329,6 +333,83 @@ Two caveats:
 - **The VIC-20 has only one control port.** Point the cartridge's port-2 mapping
   (the keypad digits, via the Numpad device) at it; the port-1 keyset has nothing
   to connect to.
+
+## MiSTer (untested)
+
+KEY2USB can also feed a **MiSTer FPGA** running its C64 core: the real C64 (with
+the cartridge) supplies the keyboard, and the USB cable goes to the MiSTer instead
+of a PC. **This has not been tested.** Everything below comes from reading the
+C64 core's keyboard source
+(`rtl/fpga64_keyboard.vhd` in
+[MiSTer-devel/C64_MiSTer](https://github.com/MiSTer-devel/C64_MiSTer)) and the
+[MiSTer keyboard documentation](https://mister-devel.github.io/MkDocs_MiSTer/basics/keyboard/),
+as of December 2026. It is plausible, not confirmed.
+
+### Key differences
+
+The cartridge's key table is the inverse of VICE's *positional* keymap. The MiSTer
+C64 core uses its own PC-to-C64 layout, so most keys arrive correctly but a few
+do not:
+
+| C64 key pressed | KEY2USB sends | MiSTer C64 core produces |
+|---|---|---|
+| RESTORE | Page Up | Tape **Play** (no RESTORE) |
+| CTRL | Tab | C= |
+| C= | Left Ctrl | CTRL |
+| + | `-` | − |
+| − | `=` | + |
+| = | Page Down | ↑ |
+| £ | End | = |
+| ↑ | `\` | £ |
+| SHIFT + 6 / 7 / 8 / 9 | Shift + digit | `'` / `&` / `*` / `(` |
+
+Letters, the other digits, RETURN, INST/DEL, CLR/HOME, both SHIFTs,
+F1/F3/F5/F7, the cursor keys, `: ; @ * , . / ←` and RUN/STOP (Escape) all map
+correctly.
+
+The most visible effect is that **RUN/STOP + RESTORE does nothing useful**: the
+core's RESTORE key is **F11**, and Page Up starts its emulated tape instead. The
+shifted digits are wrong because the core converts PC keycap symbols (Shift+8 =
+`*`, Shift+9 = `(`) into their C64 equivalents, which a real C64 keyboard does not
+need.
+
+### Fixing the layout with MiSTer's key remapping
+
+MiSTer can remap keys from its Menu core. Remaps are stored per keyboard model,
+in `/media/fat/config/kbd_16c0_27db.map` for KEY2USB, so other keyboards are not
+affected. These remaps should correct every row of the table except the shifted
+digits, which are handled inside the core and cannot be remapped:
+
+| Remap from | To | Fixes |
+|---|---|---|
+| Page Up | F11 | RESTORE |
+| Page Down | F10 | = |
+| End | `\` | £ |
+| `\` | F9 | ↑ |
+| Tab | Left Ctrl | CTRL |
+| Left Ctrl | Tab | C= |
+| `-` | `=` | + |
+| `=` | `-` | − |
+
+Deleting that file returns KEY2USB to MiSTer's default mapping.
+
+### Joysticks
+
+The cartridge reports both joystick ports as keypad keys (see
+[Joysticks](#joysticks)). Without further setup the C64 core simply types them:
+port 2 gives `8 2 4 6 0`, port 1 gives `- + / *` and RETURN.
+
+MiSTer can turn keyboard keys into a joystick. Define the keypad keys as directions
+and fire in **Define Gamepad**, then press Num Lock or Scroll Lock to cycle the
+keyboard through *Mouse → Joy1 → Joy2 → None*. This could make a real Commodore
+joystick usable on the MiSTer, but it is untested, and there are two open
+questions:
+
+- KEY2USB cannot send **Num Lock**, **Scroll Lock** or **F12** (the MiSTer menu
+  key), so a second USB keyboard, or MiSTer's definable *KBD TOGGLE* button, is
+  needed to switch modes and open the menu.
+- We have not confirmed that MiSTer applies the emulation mode to keys from a
+  different keyboard than the one used to switch it.
 
 ## Software
 `Software/`
