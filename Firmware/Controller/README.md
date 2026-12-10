@@ -1,10 +1,13 @@
 KEY2USB — Controller (ATmega328/328P)
 =====================================
 
-Bare-metal AVR firmware that turns the KEY2USB cartridge into a **USB HID boot
+Bare-metal AVR firmware that turns the KEY2USB cartridge into a **USB HID
 keyboard** using [V-USB](https://www.obdev.at/products/vusb/). It reads C64/C128
 key events from the 74LS273 latch (gated by the `RDY` flag), translates each
-`keyID` to a USB HID usage, and sends 8-byte boot-keyboard reports.
+`keyID` to a USB HID usage, and sends HID reports. It has two
+[host modes](#host-modes): **VICE** (the default, a boot keyboard) and an
+experimental **MiSTer** mode (the MiSTer C64 core's layout, plus the joystick
+ports as USB game controllers).
 
 Why bare-metal (no Arduino)
 ---------------------------
@@ -14,12 +17,13 @@ This is a frameworkless `avr-gcc` build. The V-USB stack is vendored in
 
 Layout
 ------
-    include/usbconfig.h   V-USB configuration (HID boot keyboard, D+ = PD2/INT0)
-    src/main.c            report loop, latch handshake, HID descriptor
+    include/usbconfig.h   V-USB configuration (D+ = PD2/INT0)
+    src/main.c            report loop, latch handshake, host modes, descriptors
     src/protocol.h        event-byte contract + pin helpers (mirrors Cart.inc)
-    src/keymap.h          keyID -> HID usage table (editable)
+    src/keymap.h          keyID -> HID usage tables (editable)
     lib/usbdrv/           vendored V-USB
     fuses.cfg             fuse values for a 16 MHz crystal
+    hosttest/             host-side test of src/main.c (make -C hosttest)
 
 Build & flash (PlatformIO)
 --------------------------
@@ -156,10 +160,83 @@ In C128 mode the joystick ports keep their C64-mode keys, which are keypad keys,
 so they share host keys with the C128 keypad. That is unavoidable when `x128`
 uses the whole keypad for the C128 keypad.
 
+Host modes
+----------
+Hold a key while switching the computer on to choose how the controller
+presents itself. The choice is saved in the ATmega's EEPROM and kept until
+changed. Reprogramming the chip erases the EEPROM, so a freshly flashed chip
+starts in VICE mode.
+
+| Hold | Mode | What the host sees |
+|------|------|--------------------|
+| **V** (or nothing on a new chip) | **VICE** | A HID boot keyboard with the VICE-positional layout. Byte for byte the same descriptors and reports as v1.3.0. Joysticks are keypad keys. |
+| **M** | **MiSTer** (experimental) | The MiSTer C64 core's layout, and both joystick ports as USB game controllers. **Untested on a MiSTer.** |
+
+How the switch works: the cartridge sends SYNC as it starts and then reports any
+key already held on its first scan. So the controller takes the first key make
+within 200 ms of the first SYNC, and only if that SYNC arrives within 10 s of
+the ATmega's own power-up. The once-a-second idle SYNCs can therefore never turn
+typing into a mode change. The ATmega is powered from the expansion port, so it
+powers up with the computer; the reset button does not restart it, and a power
+cycle is needed. The mode key is never passed to the host. Choosing the mode
+already in use changes nothing. Choosing the other mode rewrites EEPROM, and the
+controller leaves and rejoins the USB bus with the new descriptors. No
+cartridge ROM change is involved: the cartridge already sends raw key IDs.
+
+### MiSTer mode
+
+**Keys.** `keymapMister` in `keymap.h` overrides the VICE table for the C64
+bank. It was derived from the MiSTer C64 core's keyboard source
+(`rtl/fpga64_keyboard.vhd`) and from Main_MiSTer's host-key-to-PS/2 table, both
+read in December 2026:
+
+| C64 key | Sent as | Why |
+|---------|---------|-----|
+| CTRL | Left Ctrl | the core's CTRL |
+| C= | Tab | the core's C= |
+| `+` / `−` | host `=` / `-` | the core's `+` and `−` |
+| £ | host `\` | the core's £ |
+| `=` | F10 | the core's `=` |
+| ↑ | F9 | the core's ↑ |
+| 6 7 8 9 0 | keypad 6 7 8 9 0 | the core rewrites main-row SHIFT+digits for PC keycaps; keypad digits reach the C64 digit keys unchanged |
+| RESTORE | F11 | the core's RESTORE (Page Up starts its tape) |
+
+The C128 bank keeps the `x128` layout in both modes.
+
+**USB layout.** MiSTer runs Linux. Linux's generic HID driver makes one input
+device for each *type* of top-level collection, so two joysticks in one
+interface would merge. MiSTer then merges input devices that share a USB
+interface into a single player, and keys its controller mappings by VID:PID.
+So the two sticks need different interfaces and identical reports. V-USB has
+only two interrupt-in endpoints, which gives:
+
+| Interface | Endpoint | Contents |
+|-----------|----------|----------|
+| 0 | EP1 | keyboard (report ID 1: `[1][modifiers][6 keys]`) and the **port-1** joystick (report ID 2: `[2][X][Y][fire]`) |
+| 1 | EP3 | the **port-2** joystick (`[X][Y][fire]`) |
+
+Each joystick has X and Y at −127/0/+127 and one button. The keyboard report
+drops the boot layout's reserved byte to fit the report ID into a low-speed
+8-byte packet, so interface 0 is not a boot keyboard. Hosts that only speak the
+boot protocol, such as a PC BIOS, would not read it. macOS and Linux both use
+it normally, so `key2usbmon` can check MiSTer mode on a Mac.
+
+### Testing without hardware
+
+`hosttest/` compiles `src/main.c` natively against stand-ins for the AVR and
+V-USB headers. It feeds event bytes through the latch pins and checks the
+resulting reports and descriptors: mode selection and its time limits, both
+layouts, the MiSTer joysticks, and the C128 bank in MiSTer mode. VICE mode's
+configuration and report descriptors were also compared byte for byte against
+the v1.3.0 image. Run it with `make -C hosttest`. It cannot test USB timing or a
+real host.
+
 Joysticks
 ---------
 Both joystick ports are scanned by the cartridge and arrive as ordinary key
-events, so the host just sees keystrokes. Defaults:
+events. In VICE mode the host just sees keystrokes; in
+[MiSTer mode](#mister-mode) they become USB game controllers instead.
+Defaults in VICE mode:
 
 | Port | keyIDs | Up | Down | Left | Right | Fire |
 |------|--------|----|------|------|-------|------|

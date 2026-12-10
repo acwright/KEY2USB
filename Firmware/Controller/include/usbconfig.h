@@ -1,5 +1,5 @@
 /* =============================================================================
- *  usbconfig.h - V-USB configuration for KEY2USB (HID boot keyboard)
+ *  usbconfig.h - V-USB configuration for KEY2USB (HID keyboard + joysticks)
  * =============================================================================
  *  Based on V-USB's usbconfig-prototype.h (c) OBJECTIVE DEVELOPMENT GmbH.
  *  Hardware: ATmega328/328P @ 16 MHz, D+ on PD2/INT0, D- on PD3.
@@ -16,7 +16,7 @@
 
 /* --------------------------- Functional Range ---------------------------- */
 #define USB_CFG_HAVE_INTRIN_ENDPOINT    1   /* interrupt-in endpoint 1 for HID */
-#define USB_CFG_HAVE_INTRIN_ENDPOINT3   0
+#define USB_CFG_HAVE_INTRIN_ENDPOINT3   1   /* MiSTer mode: port-2 joystick */
 #define USB_CFG_EP3_NUMBER              3
 #define USB_CFG_IMPLEMENT_HALT          0
 #define USB_CFG_SUPPRESS_INTR_CODE      0
@@ -39,7 +39,7 @@
  * PID 0x27db is the shared "HID keyboard" product ID for VID 0x16c0. */
 #define USB_CFG_VENDOR_ID       0xc0, 0x16      /* 0x16c0 */
 #define USB_CFG_DEVICE_ID       0xdb, 0x27      /* 0x27db - shared HID keyboard */
-#define USB_CFG_DEVICE_VERSION  0x30, 0x01      /* bcdDevice 1.30 = firmware v1.3.0 */
+#define USB_CFG_DEVICE_VERSION  0x40, 0x01      /* bcdDevice 1.40 = firmware v1.4.0 */
 
 #define USB_CFG_VENDOR_NAME     'a','c','w','r','i','g','h','t'
 #define USB_CFG_VENDOR_NAME_LEN 8
@@ -50,26 +50,26 @@
 
 #define USB_CFG_DEVICE_CLASS        0       /* deferred to interface */
 #define USB_CFG_DEVICE_SUBCLASS     0
+/* The interface class and the report descriptor depend on the host mode
+ * (VICE or MiSTer), so main.c supplies the configuration, HID and HID report
+ * descriptors at run time (see usbFunctionDescriptor()). These two only feed
+ * V-USB's built-in descriptors, which are no longer used. */
 #define USB_CFG_INTERFACE_CLASS     0x03    /* HID */
-#define USB_CFG_INTERFACE_SUBCLASS  0x01    /* Boot */
-#define USB_CFG_INTERFACE_PROTOCOL  0x01    /* Keyboard */
-/* 45-byte in-only boot keyboard report descriptor (no LED output collection;
- * the board has no indicator LEDs). Must match usbHidReportDescriptor[]. */
-#define USB_CFG_HID_REPORT_DESCRIPTOR_LENGTH    45
+#define USB_CFG_HID_REPORT_DESCRIPTOR_LENGTH    0
 
 /* ------------------- Fine Control over USB Descriptors ------------------- */
-/* Let the driver build device/config/string descriptors; the HID report
- * descriptor is provided by us (usbHidReportDescriptor[] in main.c) and its
- * length is advertised via USB_CFG_HID_REPORT_DESCRIPTOR_LENGTH above. */
+/* The driver builds the device and string descriptors. Configuration, HID
+ * and HID report descriptors are dynamic: main.c serves VICE mode's (identical
+ * to v1.3.0's) or MiSTer mode's from flash. */
 #define USB_CFG_DESCR_PROPS_DEVICE                  0
-#define USB_CFG_DESCR_PROPS_CONFIGURATION           0
+#define USB_CFG_DESCR_PROPS_CONFIGURATION           USB_PROP_IS_DYNAMIC
 #define USB_CFG_DESCR_PROPS_STRINGS                 0
 #define USB_CFG_DESCR_PROPS_STRING_0                0
 #define USB_CFG_DESCR_PROPS_STRING_VENDOR           0
 #define USB_CFG_DESCR_PROPS_STRING_PRODUCT          0
 #define USB_CFG_DESCR_PROPS_STRING_SERIAL_NUMBER    0
-#define USB_CFG_DESCR_PROPS_HID                     0
-#define USB_CFG_DESCR_PROPS_HID_REPORT              0
+#define USB_CFG_DESCR_PROPS_HID                     USB_PROP_IS_DYNAMIC
+#define USB_CFG_DESCR_PROPS_HID_REPORT              USB_PROP_IS_DYNAMIC
 #define USB_CFG_DESCR_PROPS_UNKNOWN                 0
 
 /* ----------------------- Optional MCU Description ------------------------ */

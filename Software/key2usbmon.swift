@@ -1,9 +1,14 @@
 // =============================================================================
 //  key2usbmon - watch a KEY2USB cartridge's USB HID reports directly (macOS)
 // =============================================================================
-//  Reads the raw 8-byte boot-keyboard reports from the cartridge through IOKit
-//  and decodes them back to the C64 keys that produced them. No emulator is
-//  involved, so it answers "is the hardware link right?" on its own.
+//  Reads the raw reports from the cartridge through IOKit and decodes them
+//  back to the C64 keys that produced them. No emulator is involved, so it
+//  answers "is the hardware link right?" on its own.
+//
+//  Both controller modes are understood, and told apart automatically: VICE
+//  mode (one boot keyboard; the sticks are keypad keys) and v1.4's MiSTer mode
+//  (MiSTer key layout; the sticks are two USB joysticks, shown as JOY1/JOY2
+//  contacts just like VICE mode's keypad keys).
 //
 //  It tries to SEIZE the device so that macOS itself does not act on the
 //  cartridge's keystrokes (no stray Shift-clicks or Escapes) while it runs.
@@ -18,6 +23,7 @@
 //      --check       checklist: press and release every C64 key (and RESTORE)
 //                    until all are ticked off - a quick per-unit QA pass
 //      --joy         with --check, also require all ten joystick contacts
+//                    (in MiSTer mode also with --c128)
 //      --c128        name keys as the cartridge's C128 bank sends them (mode
 //                    jumper = C128): x128 host keys, plus the keypad, ESC, TAB,
 //                    ALT, HELP, LINE FEED, NO SCROLL, cursor pad, CAPS LOCK and
@@ -66,9 +72,22 @@ let joystickKeys: [(UInt8, String)] = [
     (0x55, "JOY1 RIGHT"), (0x58, "JOY1 FIRE"),
 ]
 // Modifier byte bits the cartridge uses (C= -> Left Ctrl, the two SHIFTs).
-let modifierKeys: [(UInt8, String)] = [
+let viceModifierKeys: [(UInt8, String)] = [
     (0, "C="), (1, "LEFT SHIFT"), (5, "RIGHT SHIFT"),
 ]
+// MiSTer mode (controller v1.4, keymapMister in keymap.h): the keys that move
+// for the MiSTer C64 core. Left Ctrl is CTRL there, and C= is Tab.
+let misterModifierKeys: [(UInt8, String)] = [
+    (0, "CTRL"), (1, "LEFT SHIFT"), (5, "RIGHT SHIFT"),
+]
+let misterKeys: [(UInt8, String)] = [
+    (0x2B, "C="), (0x2E, "+"), (0x2D, "-"), (0x31, "£"), (0x43, "="),
+    (0x42, "↑"), (0x5E, "6"), (0x5F, "7"), (0x60, "8"), (0x61, "9"),
+    (0x62, "0"), (0x44, "RESTORE"),
+]
+// Set when the cartridge turns out to be in MiSTer mode (see matchCallback).
+var misterMode = false
+var modifierKeys: [(UInt8, String)] { misterMode ? misterModifierKeys : viceModifierKeys }
 // --c128: the cartridge's C128 bank (jumper = C128) makes the controller use
 // x128's host keys instead (keymap128 in keymap.h). These override the names
 // above. In native mode x128 has no host key for the main CRSR keys, so they
@@ -83,17 +102,35 @@ let c128Keys: [(UInt8, String)] = [
     (0x5E, "KP 6"), (0x5F, "KP 7"), (0x60, "KP 8"), (0x61, "KP 9"), (0x62, "KP 0"),
     (0x63, "KP ."), (0x56, "KP +"), (0x57, "KP -"), (0x58, "KP ENTER"),
 ]
-let usageNames: [UInt8: String] = c128Mode
-    ? Dictionary(matrixKeys + c128Keys, uniquingKeysWith: { _, c128 in c128 })
-    : Dictionary(uniqueKeysWithValues: matrixKeys + joystickKeys)
+// Later tables win. In MiSTer mode the sticks are not keys at all, and the
+// main-row 6-0 and the moved keys come from misterKeys (the C128 bank keeps
+// the x128 layout in either mode).
+var usageNames: [UInt8: String] {
+    let tables = c128Mode ? matrixKeys + c128Keys
+               : misterMode ? matrixKeys + misterKeys
+               : matrixKeys + joystickKeys
+    return Dictionary(tables, uniquingKeysWith: { _, later in later })
+}
 
-func labels(of report: [UInt8]) -> Set<String> {
+// The monitored state: the keyboard report in boot layout [mod][0][keys x6],
+// then MiSTer mode's joysticks as [x][y][fire] for port 1 and for port 2.
+let stateSize = 14
+func labels(of state: [UInt8]) -> Set<String> {
     var held = Set<String>()
-    for bit in 0..<8 where report[0] & (1 << bit) != 0 {
-        held.insert(modifierKeys.first { $0.0 == bit }?.1 ?? "MOD bit\(bit)")
+    let names = usageNames, mods = modifierKeys
+    for bit in 0..<8 where state[0] & (1 << bit) != 0 {
+        held.insert(mods.first { $0.0 == bit }?.1 ?? "MOD bit\(bit)")
     }
-    for usage in report[2..<8] where usage != 0 {
-        held.insert(usageNames[usage] ?? String(format: "HID 0x%02X", usage))
+    for usage in state[2..<8] where usage != 0 {
+        held.insert(names[usage] ?? String(format: "HID 0x%02X", usage))
+    }
+    for (port, at) in [(1, 8), (2, 11)] {
+        let x = Int8(bitPattern: state[at]), y = Int8(bitPattern: state[at + 1])
+        if x < 0 { held.insert("JOY\(port) LEFT") }
+        if x > 0 { held.insert("JOY\(port) RIGHT") }
+        if y < 0 { held.insert("JOY\(port) UP") }
+        if y > 0 { held.insert("JOY\(port) DOWN") }
+        if state[at + 2] & 1 != 0 { held.insert("JOY\(port) FIRE") }
     }
     return held
 }
@@ -109,15 +146,23 @@ let checkMode = args.contains("--check")
 let showAll = args.contains("--all")
 let seize = !args.contains("--no-seize")
 var checklist: [String] = []
-for (usage, _) in matrixKeys + (c128Mode ? c128Keys : []) {
-    if let name = usageNames[usage], !checklist.contains(name) { checklist.append(name) }
-}
-checklist += modifierKeys.map { $0.1 }
-if args.contains("--joy") {
-    if c128Mode {
-        print("note: --joy is ignored with --c128 - the sticks share the keypad's host keys there")
-    } else {
-        checklist += joystickKeys.map { $0.1 }
+// Built once the device is seen, because MiSTer mode renames some keys.
+func buildChecklist() {
+    checklist = []
+    let names = usageNames
+    let extra = c128Mode ? c128Keys : misterMode ? misterKeys : []
+    for (usage, _) in matrixKeys + extra {
+        if let name = names[usage], !checklist.contains(name) { checklist.append(name) }
+    }
+    for name in modifierKeys.map({ $0.1 }) where !checklist.contains(name) {
+        checklist.append(name)
+    }
+    if args.contains("--joy") {
+        if c128Mode && !misterMode {
+            print("note: --joy is ignored with --c128 - the sticks share the keypad's host keys there")
+        } else {
+            checklist += joystickKeys.map { $0.1 }
+        }
     }
 }
 
@@ -125,7 +170,7 @@ setvbuf(stdout, nil, _IOLBF, 0)
 
 // ---- monitor state ---------------------------------------------------------------
 final class Monitor {
-    var previous = [UInt8](repeating: 0, count: 8)
+    var previous = [UInt8](repeating: 0, count: stateSize)
     var start = Date()
     var lastReport: Date?
     var lastPrinted: Date?
@@ -139,11 +184,26 @@ final class Monitor {
     var pressed = Set<String>()          // --check: seen going down
     var passed = Set<String>()           // --check: seen down AND back up
     let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    let joyBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
 
-    func report(_ bytes: [UInt8]) {
+    // A keyboard report, in boot layout [mod][0][keys x6].
+    func keyboard(_ bytes: [UInt8]) {
+        var r = previous
+        for i in 0..<8 { r[i] = i < bytes.count ? bytes[i] : 0 }
+        report(r)
+    }
+
+    // MiSTer mode: a joystick report [x][y][fire] for port 1 or 2.
+    func joystick(port: Int, _ bytes: [UInt8]) {
+        guard bytes.count >= 3 else { return }
+        var r = previous
+        let at = port == 1 ? 8 : 11
+        r[at] = bytes[0]; r[at + 1] = bytes[1]; r[at + 2] = bytes[2]
+        report(r)
+    }
+
+    func report(_ r: [UInt8]) {
         let now = Date()
-        var r = bytes + [UInt8](repeating: 0, count: max(0, 8 - bytes.count))
-        r = Array(r.prefix(8))
         reports += 1
         let isRepeat = r == previous
         if isRepeat, let last = lastReport {
@@ -186,7 +246,8 @@ final class Monitor {
             return
         }
 
-        let hex = r.map { String(format: "%02X", $0) }.joined(separator: " ")
+        let shown = misterMode ? r : Array(r.prefix(8))   // sticks only in MiSTer mode
+        let hex = shown.map { String(format: "%02X", $0) }.joined(separator: " ")
         var change = (down.map { "+\($0)" } + up.map { "-\($0)" }).joined(separator: " ")
         if isRepeat { change = "(repeat)" }
         let held = after.isEmpty ? "" : "   held: " + after.sorted().joined(separator: ", ")
@@ -230,9 +291,35 @@ if IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) != kIOHIDAccessTypeGranted {
 }
 
 // ---- IOKit callbacks -------------------------------------------------------------------
-let reportCallback: IOHIDReportCallback = { _, result, _, _, _, report, length in
+// Interface 0: the keyboard. In MiSTer mode its reports carry report IDs:
+// 1 = keyboard [ID][mod][keys x6], 2 = port-1 joystick [ID][x][y][fire].
+let reportCallback: IOHIDReportCallback = { _, result, _, _, reportID, report, length in
     guard result == kIOReturnSuccess else { return }
-    monitor.report(Array(UnsafeBufferPointer(start: report, count: length)))
+    var bytes = Array(UnsafeBufferPointer(start: report, count: length))
+    if reportID == 0 {
+        monitor.keyboard(bytes)
+        return
+    }
+    if bytes.first == UInt8(truncatingIfNeeded: reportID) { bytes.removeFirst() }
+    switch reportID {
+    case 1: monitor.keyboard([bytes.first ?? 0, 0] + bytes.dropFirst())
+    case 2: monitor.joystick(port: 1, bytes)
+    default: print(String(format: "  ? report ID %d: ", reportID)
+                   + bytes.map { String(format: "%02X", $0) }.joined(separator: " "))
+    }
+}
+
+// MiSTer mode's interface 1: the port-2 joystick [x][y][fire].
+let joystickCallback: IOHIDReportCallback = { _, result, _, _, _, report, length in
+    guard result == kIOReturnSuccess else { return }
+    monitor.joystick(port: 2, Array(UnsafeBufferPointer(start: report, count: length)))
+}
+
+let usagePageGenericDesktop = 0x01, usageJoystick = 0x04
+func collections(of device: IOHIDDevice) -> [Int] {
+    let pairs = IOHIDDeviceGetProperty(device, kIOHIDDeviceUsagePairsKey as CFString) as? [[String: Int]] ?? []
+    return pairs.filter { $0[kIOHIDDeviceUsagePageKey] == usagePageGenericDesktop }
+                .compactMap { $0[kIOHIDDeviceUsageKey] }
 }
 
 let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
@@ -241,13 +328,31 @@ let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
         print("ignoring \(name) (shares the obdev keyboard PID)")
         return
     }
+    let kinds = collections(of: device)
+
+    // MiSTer mode's second interface holds only the port-2 joystick.
+    if !kinds.contains(0x06) && kinds.contains(usageJoystick) {
+        guard IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess else {
+            print("could not open the port-2 joystick interface")
+            return
+        }
+        IOHIDDeviceRegisterInputReportCallback(device, monitor.joyBuffer, 64, joystickCallback, nil)
+        print("connected: port-2 joystick interface")
+        return
+    }
+
     let maker = IOHIDDeviceGetProperty(device, kIOHIDManufacturerKey as CFString) as? String ?? "?"
     let bcd = IOHIDDeviceGetProperty(device, kIOHIDVersionNumberKey as CFString) as? Int ?? 0
     let version = String(format: "%x.%02x", bcd >> 8, bcd & 0xFF)
-    let firmware = bcd >= 0x0130 ? "v1.3+ controller firmware: SYNC, RESTORE, C128 mappings"
+    let firmware = bcd >= 0x0140 ? "v1.4+ controller firmware: VICE and MiSTer modes"
+        : bcd >= 0x0130 ? "v1.3 controller firmware: SYNC, RESTORE, C128 mappings"
         : bcd >= 0x0120 ? "v1.2 controller firmware: SYNC + RESTORE"
         : "v1.1.x or earlier controller firmware"
     print("connected: \(maker) \(name), bcdDevice \(version) (\(firmware))")
+    misterMode = kinds.contains(usageJoystick)
+    print(misterMode ? "MiSTer mode: MiSTer C64 core layout, joysticks as USB game controllers"
+                     : "VICE mode")
+    buildChecklist()
 
     var seized = false
     var status = kIOReturnNotOpen
@@ -266,7 +371,7 @@ let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
         return
     }
     if seized { print("device seized: macOS ignores its keystrokes while key2usbmon runs") }
-    monitor.previous = [UInt8](repeating: 0, count: 8)
+    monitor.previous = [UInt8](repeating: 0, count: stateSize)
     monitor.heldSince = [:]
     IOHIDDeviceRegisterInputReportCallback(device, monitor.buffer, 64, reportCallback, nil)
     if checkMode {
@@ -281,6 +386,8 @@ let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
 let removalCallback: IOHIDDeviceCallback = { _, _, _, device in
     let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "?"
     guard name == productName else { return }
+    let kinds = collections(of: device)
+    if !kinds.contains(0x06) && kinds.contains(usageJoystick) { return }   // port-2 interface
     print("disconnected: \(name)")
     let held = labels(of: monitor.previous)
     if !held.isEmpty { print("  (was holding: \(held.sorted().joined(separator: ", ")))") }

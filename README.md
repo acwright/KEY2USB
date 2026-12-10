@@ -345,7 +345,34 @@ C64 core's keyboard source
 [MiSTer keyboard documentation](https://mister-devel.github.io/MkDocs_MiSTer/basics/keyboard/),
 as of December 2026. It is plausible, not confirmed.
 
-### Key differences
+There are two ways to use it: the controller's **MiSTer mode** (controller
+firmware v1.4.0 and later), or the normal **VICE mode** with MiSTer's own key
+remapping (any firmware).
+
+### MiSTer mode (experimental)
+
+Hold **M** while switching the C64 on. The controller saves the choice and stays
+in MiSTer mode at every power-on until you hold **V** at power-on, which returns
+it to VICE mode. VICE mode is the default: a new or reprogrammed chip always
+starts there. Details are in the
+[controller README](Firmware/Controller/README.md#host-modes).
+
+In MiSTer mode:
+
+- **The keys follow the MiSTer C64 core's layout.** RESTORE is sent as F11, so
+  RUN/STOP + RESTORE works. CTRL, C=, `+`, `−`, `=`, £ and ↑ land on the keys the
+  core expects, and SHIFT + 6–9 type the symbols printed on the keys.
+- **Both joystick ports become USB game controllers.** Set them up once in
+  MiSTer's **Define Gamepad**; both sticks report identically and share one
+  mapping. If the core treats them as the wrong ports, use its option to swap
+  the joysticks.
+- **Remove any remaps from the section below first.** Delete
+  `/media/fat/config/kbd_16c0_27db.map`. The remaps were made for VICE mode's
+  layout and would scramble the corrected keys.
+
+### VICE mode on a MiSTer
+
+#### Key differences
 
 The cartridge's key table is the inverse of VICE's *positional* keymap. The MiSTer
 C64 core uses its own PC-to-C64 layout, so most keys arrive correctly but a few
@@ -373,7 +400,7 @@ shifted digits are wrong because the core converts PC keycap symbols (Shift+8 =
 `*`, Shift+9 = `(`) into their C64 equivalents, which a real C64 keyboard does not
 need.
 
-### Fixing the layout with MiSTer's key remapping
+#### Fixing the layout with MiSTer's key remapping
 
 MiSTer can remap keys from its Menu core. Remaps are stored per keyboard model,
 in `/media/fat/config/kbd_16c0_27db.map` for KEY2USB, so other keyboards are not
@@ -393,16 +420,16 @@ digits, which are handled inside the core and cannot be remapped:
 
 Deleting that file returns KEY2USB to MiSTer's default mapping.
 
-### Joysticks
+#### Joysticks
 
-The cartridge reports both joystick ports as keypad keys (see
+In VICE mode the cartridge reports both joystick ports as keypad keys (see
 [Joysticks](#joysticks)). Without further setup the C64 core simply types them:
 port 2 gives `8 2 4 6 0`, port 1 gives `- + / *` and RETURN.
 
-MiSTer can turn keyboard keys into a joystick. Define the keypad keys as directions
-and fire in **Define Gamepad**, then press Num Lock or Scroll Lock to cycle the
-keyboard through *Mouse → Joy1 → Joy2 → None*. This could make a real Commodore
-joystick usable on the MiSTer, but it is untested, and there are two open
+MiSTer mode is the simpler route for joysticks. In VICE mode, MiSTer can turn
+keyboard keys into a joystick. Define the keypad keys as directions and fire in
+**Define Gamepad**, then press Num Lock or Scroll Lock to cycle the keyboard
+through *Mouse → Joy1 → Joy2 → None*. This is untested, and there are two open
 questions:
 
 - KEY2USB cannot send **Num Lock**, **Scroll Lock** or **F12** (the MiSTer menu

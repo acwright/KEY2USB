@@ -77,6 +77,16 @@ keys and the CAPS LOCK / 40/80 latches. In native mode the main CRSR keys share
 host keys with the cursor pad's → and ↓, so each of those two lines is ticked by
 either key.
 
+### MiSTer mode
+
+With controller firmware v1.4.0 in MiSTer mode (M held at power-on), key2usbmon
+recognises the mode on its own and says so when the device connects. It names
+keys by the MiSTer layout and reads the two joysticks from their own USB reports,
+showing them as the same `JOY1 …` / `JOY2 …` contacts as in VICE mode. Their
+bytes are added after the keyboard's in the hex column. `--check --joy` works as
+in VICE mode, so a Mac can check a MiSTer-mode chip end to end before it goes
+into a MiSTer.
+
 The key names come from a copy of `Firmware/Controller/src/keymap.h` kept in
 `key2usbmon.swift`; if you retarget the keymap, update that table too (unknown
 usages still show as `HID 0xNN`).

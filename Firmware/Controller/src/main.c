@@ -2,8 +2,17 @@
  *  KEY2USB - ATmega328/328P controller firmware
  * =============================================================================
  *  Reads C64/C128 key events from the 74LS273 latch (raised by the RDY flag),
- *  translates keyID -> USB HID usage, and reports them as a USB HID boot
- *  keyboard using V-USB (low-speed USB 1.1, software stack).
+ *  translates keyID -> USB HID usage, and reports them over USB using V-USB
+ *  (low-speed USB 1.1, software stack).
+ *
+ *  Two host modes, chosen by a key held while the computer is switched on and
+ *  kept in the ATmega's EEPROM until changed:
+ *
+ *    V  VICE (the default). A HID boot keyboard, byte for byte what v1.3.0
+ *       presented; the joystick ports arrive as keypad keys.
+ *    M  MiSTer (experimental, UNTESTED on a MiSTer). The MiSTer C64 core's key
+ *       layout (keymapMister in keymap.h), and both joystick ports as USB
+ *       game controllers.
  *
  *  The two firmware halves share only the event byte; see src/protocol.h.
  */
@@ -11,6 +20,7 @@
 #include <avr/io.h>
 #include <avr/interrupt.h>
 #include <avr/pgmspace.h>
+#include <avr/eeprom.h>
 #include <avr/wdt.h>
 #include <util/delay.h>
 
@@ -19,10 +29,46 @@
 #include "keymap.h"
 
 /* --------------------------------------------------------------------------
- *  HID report descriptor: standard 8-byte boot keyboard
- *  [modifiers][reserved][keycode x6]
+ *  Host mode
+ *
+ *  Hold V or M while switching the computer on. The cartridge sends SYNC as
+ *  it starts, then reports keys already held on its first scan, so the mode
+ *  key is the first make event shortly after the first SYNC. Only that window
+ *  counts - and only within SELECT_WAIT_TICKS of the ATmega's own power-up -
+ *  so the later once-a-second SYNCs can never turn typing into a mode change.
+ *  The ATmega is powered from the expansion port, so it powers up with the
+ *  computer; the reset button does not restart it.
+ *
+ *  The mode key itself never reaches the host. Choosing the mode already in
+ *  use changes nothing; choosing the other one rewrites EEPROM and makes the
+ *  device leave and rejoin the USB bus with the new descriptors.
  * -------------------------------------------------------------------------- */
-PROGMEM const char usbHidReportDescriptor[USB_CFG_HID_REPORT_DESCRIPTOR_LENGTH] = {
+#define KEY_SELECT_VICE    31      /* V (matrix col 3, row 7) */
+#define KEY_SELECT_MISTER  36      /* M (matrix col 4, row 4) */
+
+#define EE_MODE            ((uint8_t *)0)
+#define EE_MISTER          'M'     /* anything else, e.g. erased 0xFF = VICE */
+#define EE_VICE            'V'
+
+#define SELECT_WAIT_TICKS  2500    /* 10 s: first SYNC must come before this */
+#define SELECT_WINDOW_TICKS  50    /* 200 ms after it for the held key       */
+
+enum { SEL_WAIT_SYNC, SEL_WINDOW, SEL_DONE };
+#define NO_KEY             0xFF
+
+static uint8_t mister;             /* 1 = MiSTer mode, 0 = VICE mode          */
+static uint8_t selState = SEL_WAIT_SYNC;
+static uint8_t selStart;           /* tick at which the window opened         */
+static uint8_t swallowKey = NO_KEY;/* mode key still held: hide its events    */
+static uint8_t pendingMode;        /* 0 = none, else 1 + requested mister     */
+
+/* --------------------------------------------------------------------------
+ *  HID report descriptors
+ * -------------------------------------------------------------------------- */
+
+/* VICE mode: standard 8-byte boot keyboard [modifiers][reserved][keys x6].
+ * Unchanged from v1.3.0. */
+PROGMEM const char hidReportVice[] = {
     0x05, 0x01,        /* Usage Page (Generic Desktop)          */
     0x09, 0x06,        /* Usage (Keyboard)                      */
     0xA1, 0x01,        /* Collection (Application)              */
@@ -48,13 +94,161 @@ PROGMEM const char usbHidReportDescriptor[USB_CFG_HID_REPORT_DESCRIPTOR_LENGTH] 
     0xC0               /* End Collection                        */
 };
 
+/* MiSTer mode.
+ *
+ * Why this shape. MiSTer runs Linux, whose generic HID driver makes one input
+ * device per top-level collection TYPE, so two joysticks in one collection
+ * type would merge into a single device. MiSTer itself (Main_MiSTer
+ * input.cpp, mergedevs()) then merges input devices that share a USB
+ * interface into one player, and keys controller mappings by VID:PID - so the
+ * two sticks must sit in different interfaces and must report identically.
+ * V-USB offers only two interrupt-in endpoints, hence:
+ *
+ *   interface 0 (EP1): keyboard (report ID 1) + port-1 joystick (report ID 2)
+ *   interface 1 (EP3): port-2 joystick (no report ID)
+ *
+ * The keyboard report drops the boot layout's reserved byte, so that report
+ * ID + modifiers + 6 keys still fits a low-speed 8-byte packet. Interface 0
+ * is therefore not a boot keyboard (BIOS-style hosts would not read it).
+ *
+ * A joystick: X and Y at -127/0/+127, one button, padding. */
+#define JOYSTICK_COLLECTION_BODY                                          \
+    0x09, 0x01,        /*   Usage (Pointer)                     */       \
+    0xA1, 0x00,        /*   Collection (Physical)               */       \
+    0x09, 0x30,        /*     Usage (X)                         */       \
+    0x09, 0x31,        /*     Usage (Y)                         */       \
+    0x15, 0x81,        /*     Logical Minimum (-127)            */       \
+    0x25, 0x7F,        /*     Logical Maximum (127)             */       \
+    0x75, 0x08,        /*     Report Size (8)                   */       \
+    0x95, 0x02,        /*     Report Count (2)                  */       \
+    0x81, 0x02,        /*     Input (Data,Var,Abs)              */       \
+    0xC0,              /*   End Collection                      */       \
+    0x05, 0x09,        /*   Usage Page (Button)                 */       \
+    0x19, 0x01,        /*   Usage Minimum (1)                   */       \
+    0x29, 0x01,        /*   Usage Maximum (1)                   */       \
+    0x15, 0x00,        /*   Logical Minimum (0)                 */       \
+    0x25, 0x01,        /*   Logical Maximum (1)                 */       \
+    0x75, 0x01,        /*   Report Size (1)                     */       \
+    0x95, 0x01,        /*   Report Count (1)                    */       \
+    0x81, 0x02,        /*   Input (Data,Var,Abs) - fire         */       \
+    0x75, 0x07,        /*   Report Size (7)                     */       \
+    0x95, 0x01,        /*   Report Count (1)                    */       \
+    0x81, 0x03         /*   Input (Const) - padding             */
+
+#define RID_KEYBOARD  1
+#define RID_JOY1      2
+
+PROGMEM const char hidReportMister0[] = {
+    0x05, 0x01,        /* Usage Page (Generic Desktop)          */
+    0x09, 0x06,        /* Usage (Keyboard)                      */
+    0xA1, 0x01,        /* Collection (Application)              */
+    0x85, RID_KEYBOARD,/*   Report ID (1)                       */
+    0x05, 0x07,        /*   Usage Page (Keyboard/Keypad)        */
+    0x19, 0xE0,        /*   Usage Minimum (LeftControl)         */
+    0x29, 0xE7,        /*   Usage Maximum (RightGUI)            */
+    0x15, 0x00,        /*   Logical Minimum (0)                 */
+    0x25, 0x01,        /*   Logical Maximum (1)                 */
+    0x75, 0x01,        /*   Report Size (1)                     */
+    0x95, 0x08,        /*   Report Count (8)                    */
+    0x81, 0x02,        /*   Input (Data,Var,Abs) - modifier byte*/
+    0x95, 0x06,        /*   Report Count (6)                    */
+    0x75, 0x08,        /*   Report Size (8)                     */
+    0x15, 0x00,        /*   Logical Minimum (0)                 */
+    0x25, 0x65,        /*   Logical Maximum (101)               */
+    0x05, 0x07,        /*   Usage Page (Keyboard/Keypad)        */
+    0x19, 0x00,        /*   Usage Minimum (0)                   */
+    0x29, 0x65,        /*   Usage Maximum (101)                 */
+    0x81, 0x00,        /*   Input (Data,Array) - 6 key slots    */
+    0xC0,              /* End Collection                        */
+
+    0x05, 0x01,        /* Usage Page (Generic Desktop)          */
+    0x09, 0x04,        /* Usage (Joystick)                      */
+    0xA1, 0x01,        /* Collection (Application)              */
+    0x85, RID_JOY1,    /*   Report ID (2)                       */
+    JOYSTICK_COLLECTION_BODY,
+    0xC0               /* End Collection                        */
+};
+
+PROGMEM const char hidReportMister1[] = {
+    0x05, 0x01,        /* Usage Page (Generic Desktop)          */
+    0x09, 0x04,        /* Usage (Joystick)                      */
+    0xA1, 0x01,        /* Collection (Application)              */
+    JOYSTICK_COLLECTION_BODY,
+    0xC0               /* End Collection                        */
+};
+
+/* --------------------------------------------------------------------------
+ *  Configuration descriptors (with the HID descriptors inline)
+ * -------------------------------------------------------------------------- */
+#define CFG_ATTRIBUTES   ((1 << 7) | USBATTR_SELFPOWER)  /* powered by the C64 */
+
+#define HID_DESCRIPTOR(report)                                            \
+    9, USBDESCR_HID, 0x01, 0x01, 0x00, 0x01, USBDESCR_HID_REPORT,         \
+    (sizeof(report) & 0xFF), (sizeof(report) >> 8)
+
+#define INTR_ENDPOINT(addr)                                               \
+    7, USBDESCR_ENDPOINT, (char)(addr), 0x03, 8, 0, USB_CFG_INTR_POLL_INTERVAL
+
+/* VICE mode: identical to the descriptor V-USB built for v1.3.0. */
+PROGMEM const char cfgVice[] = {
+    9, USBDESCR_CONFIG, 34, 0, 1, 1, 0, CFG_ATTRIBUTES, 0,
+    9, USBDESCR_INTERFACE, 0, 0, 1, 0x03, 0x01, 0x01, 0,  /* HID, boot kbd */
+    HID_DESCRIPTOR(hidReportVice),
+    INTR_ENDPOINT(0x81),
+};
+#define CFG_VICE_HID      18       /* offset of the HID descriptor */
+
+PROGMEM const char cfgMister[] = {
+    9, USBDESCR_CONFIG, 59, 0, 2, 1, 0, CFG_ATTRIBUTES, 0,
+    9, USBDESCR_INTERFACE, 0, 0, 1, 0x03, 0x00, 0x00, 0,  /* HID, no boot */
+    HID_DESCRIPTOR(hidReportMister0),
+    INTR_ENDPOINT(0x81),
+    9, USBDESCR_INTERFACE, 1, 0, 1, 0x03, 0x00, 0x00, 0,
+    HID_DESCRIPTOR(hidReportMister1),
+    INTR_ENDPOINT(0x80 | USB_CFG_EP3_NUMBER),
+};
+#define CFG_MISTER_HID0   18
+#define CFG_MISTER_HID1   43
+
+_Static_assert(sizeof(cfgVice) == 34, "VICE configuration length");
+_Static_assert(sizeof(cfgMister) == 59, "MiSTer configuration length");
+
+usbMsgLen_t usbFunctionDescriptor(struct usbRequest *rq)
+{
+    uint8_t iface = rq->wIndex.bytes[0];
+    const char *p;
+    uint8_t len;
+
+    switch (rq->wValue.bytes[1]) {
+    case USBDESCR_CONFIG:
+        p   = mister ? cfgMister : cfgVice;
+        len = mister ? sizeof(cfgMister) : sizeof(cfgVice);
+        break;
+    case USBDESCR_HID:
+        p   = !mister ? cfgVice + CFG_VICE_HID
+            : iface   ? cfgMister + CFG_MISTER_HID1 : cfgMister + CFG_MISTER_HID0;
+        len = 9;
+        break;
+    case USBDESCR_HID_REPORT:
+        if (!mister)    { p = hidReportVice;    len = sizeof(hidReportVice); }
+        else if (iface) { p = hidReportMister1; len = sizeof(hidReportMister1); }
+        else            { p = hidReportMister0; len = sizeof(hidReportMister0); }
+        break;
+    default:
+        return 0;
+    }
+    usbMsgPtr = (usbMsgPtr_t)p;
+    return len;
+}
+
 /* --------------------------------------------------------------------------
  *  Key state and report
  * -------------------------------------------------------------------------- */
-static uint8_t reportBuffer[8];    /* what we transmit                        */
+static uint8_t txBuffer[8];        /* interrupt reports (V-USB copies it)     */
+static uint8_t ctrlBuffer[8];      /* GET_REPORT replies (read out later)     */
 static uint8_t modifiers;          /* current modifier bitmap                 */
 static uint8_t keys[6];            /* currently-held non-modifier HID usages  */
-static uint8_t reportSends;        /* times the current state still goes out  */
+static uint8_t reportSends;        /* times the keyboard state still goes out */
 
 static uint8_t idleRate;           /* HID idle rate, in 4 ms units (0 = off)  */
 static uint8_t protocol = 1;       /* HID protocol: 0 = boot, 1 = report      */
@@ -64,6 +258,16 @@ static uint8_t crsrSent[2];        /* C128: usage sent for CRSR L/R, U/D      */
 static uint8_t tapUsage;           /* C128: latch tap waiting to be released  */
 
 #define MOD_SHIFTS 0x22            /* LShift (bit 1) | RShift (bit 5)         */
+
+/* MiSTer mode joysticks: [0] = port 2, [1] = port 1. Closed-contact bits in
+ * cartridge order (JOY*_UP + n). */
+#define JOY_UP     0x01
+#define JOY_DOWN   0x02
+#define JOY_LEFT   0x04
+#define JOY_RIGHT  0x08
+#define JOY_FIRE   0x10
+static uint8_t joy[2];
+static uint8_t joySends[2];
 
 /* V-USB marks an interrupt report as sent the moment it transmits it, without
  * waiting for the host's ACK (see asmcommon.inc). A report the host failed to
@@ -99,7 +303,7 @@ static void keyUp(uint8_t usage)
         if (keys[i] == usage) { keys[i] = 0; return; }
 }
 
-/* SYNC: release everything. Returns 1 if anything was still held. */
+/* SYNC: release every key. Returns 1 if anything was still held. */
 static uint8_t releaseAll(void)
 {
     uint8_t i, held = modifiers;
@@ -112,14 +316,31 @@ static uint8_t releaseAll(void)
     return held != 0;
 }
 
-/* keyID -> HID usage for the current machine (C128 overrides first). */
+/* Search a {keyID, usage} override table in flash. */
+static uint8_t findOverride(const uint8_t (*table)[2], uint8_t n,
+                            uint8_t keyID, uint8_t *usage)
+{
+    uint8_t i;
+    for (i = 0; i < n; i++)
+        if (pgm_read_byte(&table[i][0]) == keyID) {
+            *usage = pgm_read_byte(&table[i][1]);
+            return 1;
+        }
+    return 0;
+}
+
+#define COUNT(t) ((uint8_t)(sizeof(t) / sizeof((t)[0])))
+
+/* keyID -> HID usage for the current machine and host. */
 static uint8_t lookup(uint8_t keyID)
 {
+    uint8_t usage;
     if (c128) {
-        uint8_t i;
-        for (i = 0; i < sizeof(keymap128) / sizeof(keymap128[0]); i++)
-            if (pgm_read_byte(&keymap128[i][0]) == keyID)
-                return pgm_read_byte(&keymap128[i][1]);
+        if (findOverride(keymap128, COUNT(keymap128), keyID, &usage))
+            return usage;
+    } else if (mister) {
+        if (findOverride(keymapMister, COUNT(keymapMister), keyID, &usage))
+            return usage;
     }
     return pgm_read_byte(&keymap[keyID]);
 }
@@ -158,17 +379,62 @@ static uint8_t keyEvent(uint8_t ev)
     return 1;
 }
 
-static void buildReport(void)
+/* MiSTer mode: a joystick contact. Returns 0 if ev is not a joystick event. */
+static uint8_t joyEvent(uint8_t ev)
+{
+    uint8_t keyID = EV_KEYID(ev), port, bit;
+
+    if (keyID >= JOY2_UP && keyID <= JOY2_FIRE) {
+        port = 0;
+        bit  = (uint8_t)(1 << (keyID - JOY2_UP));
+    } else if (keyID >= JOY1_UP && keyID <= JOY1_FIRE) {
+        port = 1;
+        bit  = (uint8_t)(1 << (keyID - JOY1_UP));
+    } else {
+        return 0;
+    }
+    if (ev & EV_PRESSED) joy[port] |= bit;
+    else                 joy[port] &= (uint8_t)~bit;
+    joySends[port] = REPORT_SENDS;
+    return 1;
+}
+
+static uint8_t buildKeyboard(uint8_t *p)
 {
     uint8_t i;
-    reportBuffer[0] = modifiers;
-    reportBuffer[1] = 0;
+    if (mister)
+        *p++ = RID_KEYBOARD;       /* [ID][modifiers][keys x6]            */
+    *p++ = modifiers;
+    if (!mister)
+        *p++ = 0;                  /* [modifiers][reserved][keys x6]      */
     for (i = 0; i < 6; i++)
-        reportBuffer[2 + i] = keys[i];
+        *p++ = keys[i];
+    return 8;
+}
+
+static int8_t axis(uint8_t s, uint8_t neg, uint8_t pos)
+{
+    if ((s & neg) && !(s & pos)) return -127;
+    if ((s & pos) && !(s & neg)) return 127;
+    return 0;
+}
+
+/* port 0 = port 2 (interface 1, no report ID), 1 = port 1 (report ID 2). */
+static uint8_t buildJoy(uint8_t port, uint8_t *p)
+{
+    uint8_t s = joy[port], len = 3;
+    if (port) {
+        *p++ = RID_JOY1;
+        len = 4;
+    }
+    *p++ = (uint8_t)axis(s, JOY_LEFT, JOY_RIGHT);
+    *p++ = (uint8_t)axis(s, JOY_UP, JOY_DOWN);
+    *p   = (s & JOY_FIRE) ? 1 : 0;
+    return len;
 }
 
 /* --------------------------------------------------------------------------
- *  4 ms tick (Timer0 CTC, polled) - drives the HID idle timer only
+ *  4 ms tick (Timer0 CTC, polled) - HID idle timer and power-up timing
  *
  *  Polled, not an interrupt: V-USB requires every other ISR to be
  *  interruptible (usbdrv.h, "Interrupt latency"), and v1.1's plain 1 ms ISR
@@ -177,7 +443,8 @@ static void buildReport(void)
  *  HID idle unit, so idleRate (max 255 = 1020 ms) compares directly against
  *  the 8-bit tick difference.
  * -------------------------------------------------------------------------- */
-static uint8_t tick;               /* free-running 4 ms counter               */
+static uint8_t  tick;              /* free-running 4 ms counter               */
+static uint16_t uptime;            /* 4 ms ticks since reset, saturating      */
 
 static void timer0Init(void)
 {
@@ -192,6 +459,8 @@ static void timer0Poll(void)
     if (TIFR0 & (1 << OCF0A)) {
         TIFR0 = (1 << OCF0A);      /* write 1 to clear */
         tick++;
+        if (uptime != 0xFFFF)
+            uptime++;
     }
 }
 
@@ -201,18 +470,27 @@ static void timer0Poll(void)
 usbMsgLen_t usbFunctionSetup(uchar data[8])
 {
     usbRequest_t *rq = (usbRequest_t *)data;
+    uint8_t iface = rq->wIndex.bytes[0];
 
     if ((rq->bmRequestType & USBRQ_TYPE_MASK) == USBRQ_TYPE_CLASS) {
         switch (rq->bRequest) {
-        case USBRQ_HID_GET_REPORT:            /* host wants the current state */
-            buildReport();
-            usbMsgPtr = (usbMsgPtr_t)reportBuffer;
-            return sizeof(reportBuffer);
-        case USBRQ_HID_GET_IDLE:
+        case USBRQ_HID_GET_REPORT: {          /* host wants the current state */
+            uint8_t len;
+            if (mister && iface == 1)
+                len = buildJoy(0, ctrlBuffer);
+            else if (mister && rq->wValue.bytes[0] == RID_JOY1)
+                len = buildJoy(1, ctrlBuffer);
+            else
+                len = buildKeyboard(ctrlBuffer);
+            usbMsgPtr = (usbMsgPtr_t)ctrlBuffer;
+            return len;
+        }
+        case USBRQ_HID_GET_IDLE:              /* idle applies to the keyboard */
             usbMsgPtr = (usbMsgPtr_t)&idleRate;
             return 1;
         case USBRQ_HID_SET_IDLE:
-            idleRate = rq->wValue.bytes[1];
+            if (iface == 0)
+                idleRate = rq->wValue.bytes[1];
             return 0;
         case USBRQ_HID_GET_PROTOCOL:          /* required of boot devices; */
             usbMsgPtr = (usbMsgPtr_t)&protocol;   /* both protocols share  */
@@ -225,6 +503,107 @@ usbMsgLen_t usbFunctionSetup(uchar data[8])
         }
     }
     return 0;   /* ignore unknown requests */
+}
+
+/* --------------------------------------------------------------------------
+ *  Events from the cartridge
+ * -------------------------------------------------------------------------- */
+static void handleEvent(uint8_t ev)
+{
+    uint8_t keyID = EV_KEYID(ev);
+
+    if (ev == EV_SYNC || ev == EV_SYNC128) {
+        uint8_t port;
+        c128 = (ev == EV_SYNC128);          /* safe: nothing is held now */
+        swallowKey = NO_KEY;                /* ...not even the mode key  */
+        if (selState == SEL_WAIT_SYNC) {
+            selState = SEL_WINDOW;
+            selStart = tick;
+        }
+        if (releaseAll())
+            reportSends = REPORT_SENDS;
+        for (port = 0; port < 2; port++)
+            if (joy[port]) {
+                joy[port] = 0;
+                joySends[port] = REPORT_SENDS;
+            }
+        return;
+    }
+
+    if (keyID == swallowKey) {              /* the mode key: never sent  */
+        if (!(ev & EV_PRESSED))
+            swallowKey = NO_KEY;
+        return;
+    }
+
+    if (selState == SEL_WINDOW && (ev & EV_PRESSED)) {
+        selState = SEL_DONE;                /* only the first make counts */
+        if (keyID == KEY_SELECT_VICE || keyID == KEY_SELECT_MISTER) {
+            swallowKey  = keyID;
+            pendingMode = 1 + (keyID == KEY_SELECT_MISTER);
+            return;
+        }
+    }
+
+    if (mister && joyEvent(ev))
+        return;
+    if (keyEvent(ev))
+        reportSends = REPORT_SENDS;
+}
+
+/* Drain one event, if the cartridge has latched one. */
+static void serviceLatch(void)
+{
+    if (key2usb_event_ready()) {
+        uint8_t ev = key2usb_read_latch();
+        key2usb_clear_ready();
+        handleEvent(ev);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ *  USB (re)connection
+ *
+ *  The 1.5k pull-up is hard-wired to +5V, so to make the host enumerate afresh
+ *  V-USB drives the data lines low for a while ("disconnect"). Events keep
+ *  being read meanwhile: the cartridge cannot tell that nobody is listening,
+ *  and a SYNC or a mode key arriving now must not be overwritten in the latch.
+ * -------------------------------------------------------------------------- */
+static void disconnectWindow(void)
+{
+    uint8_t i;
+    usbDeviceDisconnect();
+    for (i = 0; i < 250; i++) {
+        wdt_reset();
+        _delay_ms(1);
+        timer0Poll();
+        serviceLatch();
+    }
+}
+
+static void switchMode(uint8_t wantMister)
+{
+    uint8_t port;
+
+    if (wantMister == mister)
+        return;                    /* already in that mode: nothing to do */
+
+    cli();                         /* no USB traffic while we change       */
+    eeprom_update_byte(EE_MODE, wantMister ? EE_MISTER : EE_VICE);
+    mister = wantMister;
+
+    /* The host is about to forget this device; start it from clean state. */
+    releaseAll();
+    for (port = 0; port < 2; port++)
+        joy[port] = joySends[port] = 0;
+    reportSends = 0;
+    idleRate    = 0;
+    protocol    = 1;
+
+    disconnectWindow();
+    usbInit();                     /* reset data toggles and EP1/EP3 status */
+    usbDeviceConnect();
+    sei();
 }
 
 /* --------------------------------------------------------------------------
@@ -246,60 +625,62 @@ static void ioInit(void)
     PORTD |= (1 << CLRRDY_PIN);
 }
 
-int main(void)
-{
-    uint8_t lastSent = 0;
+static uint8_t lastSent;           /* tick of the last keyboard report        */
 
+static void setup(void)
+{
     /* Guard against a watchdog reset loop: clear the flag and disable the WDT
      * before it can expire at its post-reset (16 ms) timeout. */
     MCUSR = 0;
     wdt_disable();
 
+    mister = (eeprom_read_byte(EE_MODE) == EE_MISTER);
+
     ioInit();
     key2usb_clear_ready();          /* start with a clean latch flag */
 
     wdt_enable(WDTO_1S);
-
-    /* Force a USB re-enumeration so the host always sees a fresh connect,
-     * even though the 1.5k pull-up is hard-wired to +5V. V-USB drives the
-     * data lines low during the "disconnect" window. */
-    usbInit();
-    usbDeviceDisconnect();
-    for (uint8_t i = 0; i < 250; i++) {
-        wdt_reset();
-        _delay_ms(1);
-    }
-    usbDeviceConnect();
-
     timer0Init();
+
+    /* Force a USB re-enumeration so the host always sees a fresh connect. */
+    usbInit();
+    disconnectWindow();
+    usbDeviceConnect();
     sei();
+}
 
-    for (;;) {
-        wdt_reset();
-        usbPoll();
-        timer0Poll();
+static void loop(void)
+{
+    wdt_reset();
+    usbPoll();
+    timer0Poll();
 
-        /* Drain one key event per iteration (the 6502 paces its writes). */
-        if (key2usb_event_ready()) {
-            uint8_t ev    = key2usb_read_latch();
-            key2usb_clear_ready();
-            if (ev == EV_SYNC || ev == EV_SYNC128) {
-                c128 = (ev == EV_SYNC128);  /* safe: nothing is held now */
-                if (releaseAll())
-                    reportSends = REPORT_SENDS;
-            } else if (keyEvent(ev)) {
-                reportSends = REPORT_SENDS;
-            }
-        }
+    /* Power-up mode selection closes on its own after a while. */
+    if (selState == SEL_WAIT_SYNC && uptime >= SELECT_WAIT_TICKS)
+        selState = SEL_DONE;
+    if (selState == SEL_WINDOW &&
+        (uint8_t)(tick - selStart) >= SELECT_WINDOW_TICKS)
+        selState = SEL_DONE;
 
-        /* HID idle: resend the current report every idleRate*4 ms. */
-        if (idleRate != 0 && reportSends == 0 &&
-            (uint8_t)(tick - lastSent) >= idleRate)
-            reportSends = 1;
+    /* Drain one key event per iteration (the 6502 paces its writes). */
+    serviceLatch();
 
-        if (reportSends && usbInterruptIsReady()) {
-            buildReport();
-            usbSetInterrupt(reportBuffer, sizeof(reportBuffer));
+    if (pendingMode) {
+        uint8_t want = pendingMode - 1;
+        pendingMode = 0;
+        switchMode(want);
+        return;
+    }
+
+    /* HID idle: resend the keyboard report every idleRate*4 ms. */
+    if (idleRate != 0 && reportSends == 0 &&
+        (uint8_t)(tick - lastSent) >= idleRate)
+        reportSends = 1;
+
+    /* EP1: the keyboard, and in MiSTer mode also the port-1 joystick. */
+    if (usbInterruptIsReady()) {
+        if (reportSends) {
+            usbSetInterrupt(txBuffer, buildKeyboard(txBuffer));
             reportSends--;
             lastSent = tick;
             if (reportSends == 0 && tapUsage) {   /* tap pressed: release */
@@ -307,6 +688,22 @@ int main(void)
                 tapUsage = 0;
                 reportSends = REPORT_SENDS;
             }
+        } else if (mister && joySends[1]) {
+            usbSetInterrupt(txBuffer, buildJoy(1, txBuffer));
+            joySends[1]--;
         }
     }
+
+    /* EP3 (MiSTer mode only): the port-2 joystick. */
+    if (mister && joySends[0] && usbInterruptIsReady3()) {
+        usbSetInterrupt3(txBuffer, buildJoy(0, txBuffer));
+        joySends[0]--;
+    }
+}
+
+int main(void)
+{
+    setup();
+    for (;;)
+        loop();
 }

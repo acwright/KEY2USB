@@ -63,6 +63,17 @@ Both firmwares share a version number. The cartridge shows it on its splash
 screen; the controller reports it as the USB `bcdDevice` (`1.20` = v1.2.0,
 visible in `Software/key2usbmon`).
 
+**v1.4.0** — controller only; the cartridge is unchanged and still shows
+V1.3.0 on its splash screen.
+- Host modes, chosen by a key held at power-on and saved in the ATmega's
+  EEPROM: **V** = VICE (the default, identical to v1.3.0 on the USB side) and
+  **M** = MiSTer (experimental, untested on a MiSTer). MiSTer mode uses the
+  MiSTer C64 core's layout, with RESTORE on F11 and SHIFT+6..9 corrected, and
+  turns both joystick ports into USB game controllers. See the
+  [controller README](Controller/README.md#host-modes).
+- `Controller/hosttest/`: a host-side test of the controller source.
+- `key2usbmon` recognises MiSTer mode and shows its joysticks.
+
 **v1.3.0** — both chips.
 - Full C128 keyboard in native C128 mode (jumper = C128): the C128 bank now
   scans the numeric keypad, ESC, TAB, ALT, HELP, LINE FEED, NO SCROLL, the

@@ -221,6 +221,38 @@ static const uint8_t keymap128[][2] PROGMEM = {
     { KEY_4080, HID_F(7) },    /* x128: "F7 -4 0"  40/80 DISPLAY */
 };
 
+/* ---------------------------------------------------------------------------
+ *  MiSTer mode (selected by holding M at power-on; see main.c)
+ *
+ *  Overrides of keymap[] for the MiSTer C64 core, whose PC-to-C64 layout
+ *  differs from VICE's (MiSTer-devel/C64_MiSTer rtl/fpga64_keyboard.vhd, read
+ *  December 2026; host key -> PS/2 code per Main_MiSTer input.cpp ev2ps2[]).
+ *  Applies to the C64 bank only: the C128 bank keeps the x128 layout above.
+ *  Everything not listed maps exactly as in keymap[]. UNTESTED on a MiSTer.
+ *
+ *  Digits 6-0 go out as KEYPAD digits. The core rewrites the main-row digits
+ *  for PC keycaps (host Shift+8 becomes C64 '*', Shift+9 becomes '(' and so
+ *  on), which garbles a real C64 keyboard's SHIFT+6..9. The keypad digits are
+ *  separate PS/2 codes that the core maps straight to the C64 digit keys.
+ *
+ *  Joysticks are not here: in MiSTer mode they are USB game controllers.
+ * ------------------------------------------------------------------------- */
+static const uint8_t keymapMister[][2] PROGMEM = {
+    { 58, HID_LCTRL },      /* CTRL       -> Left Ctrl  (core: CTRL)        */
+    { 61, HID_TAB },        /* C=         -> Tab        (core: C=)          */
+    { 40, 0x2E },           /* +          -> host '='   (core: +)           */
+    { 43, 0x2D },           /* -          -> host '-'   (core: -)           */
+    { 48, 0x31 },           /* POUND      -> host '\'   (core: pound)       */
+    { 53, HID_F(10) },      /* =          -> F10        (core: =)           */
+    { 54, HID_F(9) },       /* UP ARROW   -> F9         (core: up arrow)    */
+    { 19, HID_KP(6) },      /* 6 */
+    { 24, HID_KP(7) },      /* 7 */
+    { 27, HID_KP(8) },      /* 8 */
+    { 32, HID_KP(9) },      /* 9 */
+    { 35, HID_KP(0) },      /* 0 */
+    { KEY_RESTORE, HID_F(11) },   /* core: F11 = RESTORE (Page Up = tape play) */
+};
+
 /* Note: in C128 mode the keypad and the joystick ports share host keys
  * (port 2 = keypad digits, port 1 = KP - + / * ENTER), as they must: x128
  * uses the whole keypad for the C128 keypad. Enable VICE's Numpad joystick or
