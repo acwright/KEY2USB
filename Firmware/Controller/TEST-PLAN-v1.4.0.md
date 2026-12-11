@@ -1,0 +1,120 @@
+# KEY2USB controller v1.4.0 — hardware test plan
+
+Goal: confirm v1.4.0 on a freshly assembled cartridge before mailing an ATmega to
+the reviewer. The chip goes out **as it would ship**: VICE mode by default, MiSTer
+mode only when M is held at power-on.
+
+Everything here can be tested with a Mac, a Raspberry Pi and a C64 (or C64
+Ultimate / C128). The last section lists what only a MiSTer can answer.
+
+## What you need
+
+- The new cartridge, with a **fresh ATmega** in the socket and the mode jumper on
+  **C64**.
+- The C64 Ultimate (or a C64 or C128) and a USB cable.
+- The Mac with this repo on the `mister-mode` branch (`git switch mister-mode`).
+- A Raspberry Pi running Raspberry Pi OS, for section 5.
+- Optional: a second C128 run with the jumper on **C128**, for test 3.2.
+
+Notes:
+
+- `key2usbmon` needs Input Monitoring permission for the terminal. Run it with
+  `sudo` so it can seize the device and macOS ignores the keystrokes.
+- **The mode only changes at power-on.** Hold the key *before* switching the
+  computer on, and keep holding it until the splash screen appears. The reset
+  button doesn't restart the ATmega, so it never changes the mode.
+
+---
+
+## 1. Build and flash
+
+| # | Step | Expected | ✓ |
+|---|------|----------|---|
+| 1.1 | `make -C Firmware/Controller/hosttest` | `60 checks, 0 failures` | ☐ |
+| 1.2 | `make -C Software key2usbmon` | Builds with no errors | ☐ |
+| 1.3 | Flash the ATmega: `cd Firmware/Controller` then `pio run -t upload` for a 328, or `pio run -e atmega328p -t upload` for a 328P | minipro writes code and fuses without errors. Flashing erases the EEPROM, so the chip starts in VICE mode. | ☐ |
+| 1.4 | Put the chip in the cartridge, plug the cartridge in, connect USB to the Mac, power on | Splash shows **V1.3.0** (cartridge ROM unchanged) | ☐ |
+
+## 2. Default is VICE mode
+
+| # | Step | Expected | ✓ |
+|---|------|----------|---|
+| 2.1 | `sudo Software/key2usbmon` | `connected: acwright KEY2USB, bcdDevice 1.40 (v1.4+ controller firmware: VICE and MiSTer modes)`, then `VICE mode`. No "port-2 joystick interface" line. | ☐ |
+
+## 3. VICE mode: nothing changed from v1.3.0
+
+| # | Step | Expected | ✓ |
+|---|------|----------|---|
+| 3.1 | `sudo Software/key2usbmon --check --joy` and press every key, RESTORE and every stick contact | `ALL 75 KEYS PASS` | ☐ |
+| 3.2 | *(C128, jumper = C128)* `sudo Software/key2usbmon --c128 --check` | `ALL 89 KEYS PASS` | ☐ |
+| 3.3 | VICE (`x64sc`, Positional keymap): type a line of BASIC with shifted symbols | The characters on the keycaps appear | ☐ |
+| 3.4 | VICE: RUN/STOP + RESTORE | Warm reset to READY. | ☐ |
+| 3.5 | VICE: joysticks in both ports (Numpad on port 2, Keyset A on port 1) | Both sticks move and fire, as before | ☐ |
+| 3.6 | Leave it idle 10 minutes with `key2usbmon` running | No stuck keys and no stray reports | ☐ |
+
+## 4. Mode switching and MiSTer mode (on the Mac)
+
+| # | Step | Expected | ✓ |
+|---|------|----------|---|
+| 4.1 | With `sudo Software/key2usbmon` running, power off, then **hold M** and power on | `connected … bcdDevice 1.40`, then a `disconnected` and a second `connected`. The second shows `MiSTer mode …` and `connected: port-2 joystick interface` (in either order). **No M appears** in the report lines. | ☐ |
+| 4.2 | Release M | Nothing is reported | ☐ |
+| 4.3 | Power off, then power on **without** holding anything | Comes up in `MiSTer mode` directly, with no extra disconnect (the mode was saved) | ☐ |
+| 4.4 | A few seconds after boot, press and release M | Reports **M** going down and up. The mode doesn't change. | ☐ |
+| 4.5 | Hold M and press the **reset button** (don't power-cycle) | M is just a keypress. The mode doesn't change. | ☐ |
+| 4.6 | `sudo Software/key2usbmon --check --joy` in MiSTer mode; press every key, RESTORE and every stick contact | `ALL 75 KEYS PASS`. Spot checks in normal monitor mode: RESTORE shows usage 44 (F11); C= shows Tab; CTRL sets modifier bit 0; 6–0 show usages 5E–62 (keypad). | ☐ |
+| 4.7 | Monitor mode: hold port-2 **up + fire** | Hex column: the last three bytes become `00 81 01` | ☐ |
+| 4.8 | Monitor mode: hold port-1 **left** | The three bytes before those become `81 00 00`. Real C64 phantom keys from row 2 also appear; that's expected for port 1. | ☐ |
+| 4.9 | Hold port-2 fire while typing | Keys and the stick both reported, with nothing lost | ☐ |
+| 4.10 | Power off, **hold V**, power on | Disconnect/reconnect, then `VICE mode`. No V reported. | ☐ |
+| 4.11 | Repeat 3.1 | `ALL 75 KEYS PASS` in VICE mode again | ☐ |
+| 4.12 | Power off, **hold V** again (already in VICE mode), power on | Comes up in `VICE mode` with no extra disconnect. No V reported. | ☐ |
+
+## 5. Raspberry Pi: how Linux sees it (closest stand-in for a MiSTer)
+
+MiSTer runs Linux, so this checks the part MiSTer depends on: that Linux
+splits the device into one keyboard and **two separate joysticks**, on two USB
+interfaces.
+
+Setup: connect the cartridge's USB to the Pi, put it in **MiSTer mode** (hold
+M at power-on), and install the tools:
+
+    sudo apt install evtest joystick usbutils
+
+| # | Step | Expected | ✓ |
+|---|------|----------|---|
+| 5.1 | `lsusb -d 16c0:27db -v 2>/dev/null \| grep -E "bcdDevice\|bNumInterfaces\|bInterfaceNumber\|bEndpointAddress"` | `bcdDevice 1.40`, `bNumInterfaces 2`, interfaces 0 and 1, endpoints `0x81` and `0x83` | ☐ |
+| 5.2 | `grep -B1 -A8 KEY2USB /proc/bus/input/devices` | **Three** entries: a keyboard and a joystick whose `Phys=` ends in `/input0`, and a second joystick whose `Phys=` ends in `/input1`. The keyboard's `Handlers=` includes `kbd`; each joystick's includes `js0` or `js1`. | ☐ |
+| 5.3 | `sudo evtest --grab /dev/input/eventN` (the keyboard's event number from 5.2): press RESTORE, C=, CTRL, `+`, `−`, £, `=`, ↑, 6, 7, 8, 9, 0 | `KEY_F11`, `KEY_TAB`, `KEY_LEFTCTRL`, `KEY_EQUAL`, `KEY_MINUS`, `KEY_BACKSLASH`, `KEY_F10`, `KEY_F9`, `KEY_KP6`, `KEY_KP7`, `KEY_KP8`, `KEY_KP9`, `KEY_KP0` | ☐ |
+| 5.4 | Same, press SHIFT + 8 | `KEY_LEFTSHIFT` then `KEY_KP8` | ☐ |
+| 5.5 | `sudo evtest /dev/input/eventN` for the **input1** joystick: move port 2 in each direction and fire | `ABS_X` / `ABS_Y` go to −127 and 127, then back to 0; fire shows `BTN_TRIGGER` | ☐ |
+| 5.6 | Same for the **input0** joystick, using port 1 | Same codes as 5.5: `ABS_X`, `ABS_Y`, `BTN_TRIGGER`. Identical codes are what let MiSTer use one mapping for both sticks. | ☐ |
+| 5.7 | `jstest /dev/input/js0`, then `js1` | Each follows only its own port | ☐ |
+| 5.8 | *(optional)* Hold V at power-on and repeat 5.1–5.2 | `bNumInterfaces 1`, and one keyboard entry with no joysticks | ☐ |
+
+If 5.2 shows the two sticks as a **single** joystick, or the keyboard and port-1
+stick as **one** entry, note exactly what `/proc/bus/input/devices` printed. That
+would change the USB layout, so it needs fixing before the chip ships.
+
+## 6. Before mailing the chip
+
+| # | Step | ✓ |
+|---|------|---|
+| 6.1 | Sections 1–5 passed (note any failures below) | ☐ |
+| 6.2 | **Make sure the chip to mail is in VICE mode.** Testing M leaves it in MiSTer mode. Either power on once holding **V**, or reflash it (which erases the EEPROM), then confirm 2.1 shows `VICE mode`. | ☐ |
+| 6.3 | Tell Joe: hold **M** while switching on for MiSTer mode, and **V** to go back. Delete `/media/fat/config/kbd_16c0_27db.map` first if he set up the key remaps. It's experimental and untested on a MiSTer. | ☐ |
+
+## 7. What only a MiSTer can answer (for Joe's report)
+
+| # | Question | Why we can't test it |
+|---|----------|----------------------|
+| 7.1 | Does the C64 core type the right characters? Especially SHIFT + 6–9, `+ − = £ ↑`, CTRL vs C=, and RUN/STOP + RESTORE. | The layout comes from reading the core's source, not from running it |
+| 7.2 | Does typing still work normally, given that MiSTer combines the keyboard and the port-1 stick into one device because they share a USB interface? | MiSTer's own input handling; Linux alone can't show it |
+| 7.3 | Does **Define Gamepad** accept a one-button stick, and does one mapping cover both sticks? | MiSTer menu behaviour |
+| 7.4 | Which stick does the core treat as port 1 and which as port 2? Is the core's swap-joysticks option needed? | Depends on MiSTer's player assignment |
+| 7.5 | How do port 1's phantom key presses (genuine C64 behaviour) affect games in the core? | Needs the core running real software |
+
+## Notes / results
+
+| Test | Result | Notes |
+|------|--------|-------|
+| | | |
