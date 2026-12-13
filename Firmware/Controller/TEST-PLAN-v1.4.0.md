@@ -50,7 +50,7 @@ Notes:
 | 3.3 | VICE (`x64sc`, Positional keymap): type a line of BASIC with shifted symbols | The characters on the keycaps appear | ☑ |
 | 3.4 | VICE: RUN/STOP + RESTORE | Warm reset to READY. | ☑ |
 | 3.5 | VICE: joysticks in both ports (Numpad on port 2, Keyset A on port 1) | Both sticks move and fire, as before | ☑ |
-| 3.6 | Leave it idle 10 minutes with `key2usbmon` running | No stuck keys and no stray reports | ☐ |
+| 3.6 | Leave it idle 10 minutes with `key2usbmon` running | No stuck keys and no stray reports | ☑ |
 
 ## 4. Mode switching and MiSTer mode (on the Mac)
 
@@ -82,14 +82,14 @@ M at power-on), and install the tools:
 
 | # | Step | Expected | ✓ |
 |---|------|----------|---|
-| 5.1 | `lsusb -d 16c0:27db -v 2>/dev/null \| grep -E "bcdDevice\|bNumInterfaces\|bInterfaceNumber\|bEndpointAddress"` | `bcdDevice 1.40`, `bNumInterfaces 2`, interfaces 0 and 1, endpoints `0x81` and `0x83` | ☐ |
-| 5.2 | `grep -B1 -A8 KEY2USB /proc/bus/input/devices` | **Three** entries: a keyboard and a joystick whose `Phys=` ends in `/input0`, and a second joystick whose `Phys=` ends in `/input1`. The keyboard's `Handlers=` includes `kbd`; each joystick's includes `js0` or `js1`. | ☐ |
-| 5.3 | `sudo evtest --grab /dev/input/eventN` (the keyboard's event number from 5.2): press RESTORE, C=, CTRL, `+`, `−`, £, `=`, ↑, 6, 7, 8, 9, 0 | `KEY_F11`, `KEY_TAB`, `KEY_LEFTCTRL`, `KEY_EQUAL`, `KEY_MINUS`, `KEY_BACKSLASH`, `KEY_F10`, `KEY_F9`, `KEY_KP6`, `KEY_KP7`, `KEY_KP8`, `KEY_KP9`, `KEY_KP0` | ☐ |
-| 5.4 | Same, press SHIFT + 8 | `KEY_LEFTSHIFT` then `KEY_KP8` | ☐ |
-| 5.5 | `sudo evtest /dev/input/eventN` for the **input1** joystick: move port 2 in each direction and fire | `ABS_X` / `ABS_Y` go to −127 and 127, then back to 0; fire shows `BTN_TRIGGER` | ☐ |
-| 5.6 | Same for the **input0** joystick, using port 1 | Same codes as 5.5: `ABS_X`, `ABS_Y`, `BTN_TRIGGER`. Identical codes are what let MiSTer use one mapping for both sticks. | ☐ |
-| 5.7 | `jstest /dev/input/js0`, then `js1` | Each follows only its own port | ☐ |
-| 5.8 | *(optional)* Hold V at power-on and repeat 5.1–5.2 | `bNumInterfaces 1`, and one keyboard entry with no joysticks | ☐ |
+| 5.1 | `lsusb -d 16c0:27db -v 2>/dev/null \| grep -E "bcdDevice\|bNumInterfaces\|bInterfaceNumber\|bEndpointAddress"` | `bcdDevice 1.40`, `bNumInterfaces 2`, interfaces 0 and 1, endpoints `0x81` and `0x83` | ☑ |
+| 5.2 | `grep -B1 -A8 KEY2USB /proc/bus/input/devices` | **Three** entries: a keyboard and a joystick whose `Phys=` ends in `/input0`, and a second joystick whose `Phys=` ends in `/input1`. The keyboard's `Handlers=` includes `kbd`; each joystick's includes `js0` or `js1`. | ☑ |
+| 5.3 | `sudo evtest --grab /dev/input/eventN` (the keyboard's event number from 5.2): press RESTORE, C=, CTRL, `+`, `−`, £, `=`, ↑, 6, 7, 8, 9, 0 | `KEY_F11`, `KEY_TAB`, `KEY_LEFTCTRL`, `KEY_EQUAL`, `KEY_MINUS`, `KEY_BACKSLASH`, `KEY_F10`, `KEY_F9`, `KEY_KP6`, `KEY_KP7`, `KEY_KP8`, `KEY_KP9`, `KEY_KP0` | ☑ |
+| 5.4 | Same, press SHIFT + 8 | `KEY_LEFTSHIFT` then `KEY_KP8` | ☑ |
+| 5.5 | `sudo evtest /dev/input/eventN` for the **input1** joystick: move port 2 in each direction and fire | `ABS_X` / `ABS_Y` go to −127 and 127, then back to 0; fire shows `BTN_TRIGGER` | ☑ |
+| 5.6 | Same for the **input0** joystick, using port 1 | Same codes as 5.5: `ABS_X`, `ABS_Y`, `BTN_TRIGGER`. Identical codes are what let MiSTer use one mapping for both sticks. | ☑ |
+| 5.7 | `jstest /dev/input/js0`, then `js1` | Each follows only its own port | ☑ |
+| 5.8 | *(optional)* Hold V at power-on and repeat 5.1–5.2 | `bNumInterfaces 1`, and one keyboard entry with no joysticks | ☑ |
 
 If 5.2 shows the two sticks as a **single** joystick, or the keyboard and port-1
 stick as **one** entry, note exactly what `/proc/bus/input/devices` printed. That
@@ -99,11 +99,11 @@ would change the USB layout, so it needs fixing before the chip ships.
 
 | # | Step | ✓ |
 |---|------|---|
-| 6.1 | Sections 1–5 passed (note any failures below) | ☐ |
-| 6.2 | **Make sure the chip to mail is in VICE mode.** Testing M leaves it in MiSTer mode. Either power on once holding **V**, or reflash it (which erases the EEPROM), then confirm 2.1 shows `VICE mode`. | ☐ |
-| 6.3 | Tell Joe: hold **M** while switching on, and keep holding it until the splash screen appears, for MiSTer mode; the same with **V** to go back. Delete `/media/fat/config/kbd_16c0_27db.map` first if he set up the key remaps. It's experimental and untested on a MiSTer. | ☐ |
+| 6.1 | Sections 1–5 passed (note any failures below) | ☑ |
+| 6.2 | **Make sure the chip to mail is in VICE mode.** Testing M leaves it in MiSTer mode. Either power on once holding **V**, or reflash it (which erases the EEPROM), then confirm 2.1 shows `VICE mode`. | ☑ |
+| 6.3 | Tell the reviewer: hold **M** while switching on, and keep holding it until the splash screen appears, for MiSTer mode; the same with **V** to go back. If they set up key remaps, rename `/media/fat/config/kbd_16c0_27db.map` first. It's experimental and untested on a MiSTer. | ☐ |
 
-## 7. What only a MiSTer can answer (for Joe's report)
+## 7. What only a MiSTer can answer (for the reviewer's report)
 
 | # | Question | Why we can't test it |
 |---|----------|----------------------|
@@ -138,4 +138,9 @@ would change the USB layout, so it needs fixing before the chip ships.
 | Reflash | Pass, 2026-12-13 | Both chips have the new build (identical read-back, fuses FF/DF/FC, EEPROM blank). The tests below used the chip to be mailed, in the test cartridge. |
 | 4.1, 4.6, 4.8 again | Pass, 2026-12-13 | M at power-on switched to MiSTer mode; 75/75 in MiSTer mode; every port-1 contact reported on its own. |
 | Port-1 fix | Pass, 2026-12-13 | 41 port-1 closures (24 in VICE mode, 17 in MiSTer mode): 40 clean. One burst of W, R and Y for 32 ms before JOY1 DOWN, released by itself (the known mid-scan limit). A held through a port-1 left stayed down in both modes. |
-| 3.1, 3.5 again | To confirm | VICE-mode 75/75 and port 2 staying quiet in VICE with the new build. |
+| 3.1, 3.5 again | Pass, 2026-12-13 | New build: 75/75 in VICE mode, and port 2 stays quiet in VICE while port 1 is used (reported by the tester; output not captured). |
+| 3.6 | Pass, 2026-12-13 | In MiSTer mode: about 11 minutes idle on the Mac, nothing reported, no disconnect. |
+| 5.1–5.7 | Pass, 2026-12-13 | Raspberry Pi 3 B+, kernel 6.18, new build, chip to be mailed. 2 interfaces, endpoints 81 and 83. Three input devices: keyboard and js0 on input0 (port 1), js1 on input1 (port 2). All 13 keys and SHIFT+8 gave the expected codes. Each stick moved only its own device, with identical ABS_X / ABS_Y / BTN_TRIGGER codes, and port 1 sent no keyboard events. Read with a small evdev logger instead of evtest and jstest. |
+| 5.8 | Pass, 2026-12-13 | Holding V on the Pi: MiSTer mode, then one interface and one boot keyboard, no joysticks. No V sent. |
+| 3.6 again | Pass, 2026-12-13 | In VICE mode on the Raspberry Pi: 640 s idle, nothing sent, no disconnect. |
+| 6.1, 6.2 | Done, 2026-12-13 | Skipped on hardware: 3.2 (C128), and viewing the splash (1.4). The chip to be mailed was left in VICE mode. |

@@ -379,9 +379,10 @@ In MiSTer mode:
   MiSTer's **Define Gamepad**; both sticks report identically and share one
   mapping. If the core treats them as the wrong ports, use its option to swap
   the joysticks.
-- **Remove any remaps from the section below first.** Delete
-  `/media/fat/config/kbd_16c0_27db.map`. The remaps were made for VICE mode's
-  layout and would scramble the corrected keys.
+- **Set aside any remaps from the section below first.** They were made for VICE
+  mode's layout and would scramble the corrected keys. Rename
+  `/media/fat/config/kbd_16c0_27db.map` and restart the MiSTer; rename it back to
+  use them again.
 
 ### VICE mode on a MiSTer
 
@@ -416,8 +417,9 @@ need.
 #### Fixing the layout with MiSTer's key remapping
 
 MiSTer can remap keys from its Menu core. Remaps are stored per keyboard model,
-in `/media/fat/config/kbd_16c0_27db.map` for KEY2USB, so other keyboards are not
-affected. These remaps should correct every row of the table except the shifted
+in `/media/fat/config/kbd_16c0_27db.map` for KEY2USB, so most other keyboards are
+not affected. (Some other hobbyist keyboards share KEY2USB's V-USB ID and would
+use the same file.) These remaps should correct every row of the table except the shifted
 digits, which are handled inside the core and cannot be remapped:
 
 | Remap from | To | Fixes |

@@ -73,7 +73,7 @@ to obdev's *serial-number* set, whose rules let a device omit the serial number
 when it relies only on the operating system's default class driver — true for
 a HID keyboard. See V-USB's `USB-IDs-for-free.txt`.
 
-`bcdDevice` carries the firmware version (`1.30` = v1.3.0).
+`bcdDevice` carries the firmware version (`1.40` = v1.4.0).
 
 Reliability
 -----------
@@ -226,10 +226,10 @@ it normally, so `key2usbmon` can check MiSTer mode on a Mac.
 `hosttest/` compiles `src/main.c` natively against stand-ins for the AVR and
 V-USB headers. It feeds event bytes through the latch pins and checks the
 resulting reports and descriptors: mode selection and its time limits, both
-layouts, the MiSTer joysticks, and the C128 bank in MiSTer mode. VICE mode's
-configuration and report descriptors were also compared byte for byte against
-the v1.3.0 image. Run it with `make -C hosttest`. It cannot test USB timing or a
-real host.
+layouts, the MiSTer joysticks, the port-1 phantom keys, and the C128 bank in
+MiSTer mode. VICE mode's configuration and report descriptors were also compared
+byte for byte against the v1.3.0 image. Run it with `make -C hosttest`. It
+cannot test USB timing or a real host.
 
 Joysticks
 ---------

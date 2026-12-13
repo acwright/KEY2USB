@@ -71,8 +71,12 @@ V1.3.0 on its splash screen.
   MiSTer C64 core's layout, with RESTORE on F11 and SHIFT+6..9 corrected, and
   turns both joystick ports into USB game controllers. See the
   [controller README](Controller/README.md#host-modes).
+- A joystick in port 1 no longer sends the keyboard keys it phantom-presses.
+  They made port 2 read as pressed in VICE whenever port 1 was used. See
+  [Port-1 phantom keys](Controller/README.md#port-1-phantom-keys).
 - `Controller/hosttest/`: a host-side test of the controller source.
-- `key2usbmon` recognises MiSTer mode and shows its joysticks.
+- `key2usbmon` recognises MiSTer mode and shows its joysticks. `--check` waits
+  for every key to be released before it exits, so macOS doesn't act on them.
 
 **v1.3.0** — both chips.
 - Full C128 keyboard in native C128 mode (jumper = C128): the C128 bank now

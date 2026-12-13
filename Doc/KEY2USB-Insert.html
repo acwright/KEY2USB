@@ -205,7 +205,7 @@
           <tr><td class="q">1</td><td class="k">—</td><td>KEY2USB PCB + 3D-printed case</td></tr>
           <tr><td class="q">1</td><td class="k">U1</td><td>28C64 EEPROM + socket — <strong>pre-programmed</strong></td></tr>
           <tr><td class="q">1</td><td class="k">U5</td><td>ATmega328 MCU + socket — <strong>pre-programmed</strong></td></tr>
-          <tr><td class="q">3</td><td class="k">U2–U4</td><td>74LS32 (DIP-14), 74LS273 (DIP-20), 74LS74 (DIP-14) glue logic</td></tr>
+          <tr><td class="q">3</td><td class="k">U2–U4</td><td>74LS32 (DIP-14), 74LS273 (DIP-20), 74LS74 (DIP-14)</td></tr>
           <tr><td class="q">3</td><td class="k">Y1, C5, C6</td><td>16 MHz crystal + 2× 20pF load caps</td></tr>
           <tr><td class="q">4</td><td class="k">C1–C4</td><td>100nF ceramic — IC bypass</td></tr>
           <tr><td class="q">2</td><td class="k">D1, D2</td><td>1N5227B 3.6V Zener — <em>polarized</em></td></tr>
@@ -251,7 +251,8 @@
         <table>
           <tr><td class="k">Commodore 64 / 64C</td><td>Yes — primary target</td></tr>
           <tr><td class="k">Commodore 128 / 128D</td><td>Yes — C64 mode, or native C128 mode</td></tr>
-          <tr><td class="k">Ultimate 64</td><td>Yes — verified on hardware</td></tr>
+          <tr><td class="k">Ultimate 64 / C64 Ultimate</td><td>Yes — verified on hardware</td></tr>
+          <tr><td class="k">MiSTer (as the host)</td><td>Experimental — see MiSTer Mode</td></tr>
         </table>
         <p class="note">
           <strong>C128, J1 on C64:</strong> the cartridge asserts <span class="kbd">/EXROM</span>, so
@@ -280,8 +281,7 @@
               needed.</li>
           <li>Power on the C64. The <span class="kbd">KEY2USB</span> splash screen appears; the
               cartridge has taken over the machine and is scanning the keyboard.</li>
-          <li>In VICE, set <strong>Settings → Keyboard → Keyboard Mapping → Positional</strong>.
-              This step is mandatory.</li>
+          <li>In VICE, set the keyboard mapping to <strong>Positional</strong> (see above).</li>
           <li>Type on the C64. Keystrokes arrive at the PC.</li>
         </ol>
         <p class="note">
@@ -307,18 +307,28 @@
           <strong>Joystick Port #1 → Keyset A</strong>, then <strong>Configure Keyset A</strong>:
         </p>
         <table>
-          <tr><th>Direction</th><th>Key</th></tr>
-          <tr><td class="k">North</td><td>Keypad <strong>&minus;</strong></td></tr>
-          <tr><td class="k">South</td><td>Keypad <strong>+</strong></td></tr>
-          <tr><td class="k">West</td><td>Keypad <strong>/</strong></td></tr>
-          <tr><td class="k">East</td><td>Keypad <strong>&ast;</strong></td></tr>
-          <tr><td class="k">Fire</td><td>Keypad <strong>enter</strong></td></tr>
+          <tr><th>Direction</th><th>North</th><th>South</th><th>West</th><th>East</th><th>Fire</th></tr>
+          <tr><td class="k">Keypad key</td><td><strong>&minus;</strong></td><td><strong>+</strong></td><td><strong>/</strong></td><td><strong>&ast;</strong></td><td><strong>enter</strong></td></tr>
         </table>
         <p class="note">
-          <strong>Worth knowing:</strong> a held joystick direction grounds a line in the keyboard
-          matrix, so it phantom-presses real keys — exactly as on a bare C64. Port 1 is hit hardest,
-          grounding a whole matrix row (RETURN, INST/DEL, CLR/HOME), so expect stray keystrokes while
-          a port-1 direction is held. <strong>Port 2 is the one to use.</strong>
+          <strong>Worth knowing:</strong> on any C64, a stick in port 1 also presses a row of keys.
+          KEY2USB holds them back, but the emulated C64 does the same itself, so an odd character may
+          still appear. For one player, <strong>use port 2.</strong>
+        </p>
+      </section>
+
+      <section>
+        <h2>MiSTer Mode (Experimental)</h2>
+        <p>
+          Designed for the MiSTer's C64 core, but <strong>not yet tested on a MiSTer</strong>. Hold
+          <span class="kbd">M</span> while switching the C64 on, and <strong>keep holding it until the
+          splash screen appears</strong>. To return to VICE mode, do the same with
+          <span class="kbd">V</span>. Your choice is saved. Use the power switch; reset doesn't change
+          the mode.
+        </p>
+        <p class="note">
+          Keys follow the C64 core's layout (RESTORE = F11). Both joystick ports become USB game
+          controllers; set them up in <strong>Define Gamepad</strong>.
         </p>
       </section>
 
@@ -328,7 +338,8 @@
           <tr><th>Symptom</th><th>Check</th></tr>
           <tr>
             <td class="k">Wrong characters</td>
-            <td>VICE keyboard mapping is set to <strong>Positional</strong>, not Symbolic.</td>
+            <td>Set VICE to <strong>Positional</strong>. Still wrong? Power on holding
+                <span class="kbd">V</span> to leave MiSTer mode.</td>
           </tr>
           <tr>
             <td class="k">No splash screen</td>
@@ -347,7 +358,7 @@
           </tr>
           <tr>
             <td class="k">Shift stays on</td>
-            <td>SHIFT LOCK is down — it is wired as LEFT SHIFT.</td>
+            <td>SHIFT LOCK is on — it is wired as LEFT SHIFT.</td>
           </tr>
         </table>
         <p class="note">
@@ -366,7 +377,8 @@
       <a href="https://github.com/acwright/KEY2USB">github.com/acwright/KEY2USB</a><br>
       <strong>Store:</strong> <a href="https://www.tindie.com/stores/acwrightdesign/">tindie.com/stores/acwrightdesign</a>
       &nbsp;·&nbsp; <strong>Support:</strong> acwrightdesign@gmail.com<br>
-      Hardware released under the CERN Open Hardware Licence v2 — Permissive.
+      Hardware: CERN Open Hardware Licence v2 — Permissive.
+      &nbsp;·&nbsp; Firmware: U5 v1.4.0, U1 V1.3.0 (on the splash screen).
     </div>
     <div class="sig">
       Stuck on a build? Please reach out<br>
