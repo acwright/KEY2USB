@@ -183,6 +183,7 @@ final class Monitor {
     var stuckWarned = Set<String>()
     var pressed = Set<String>()          // --check: seen going down
     var passed = Set<String>()           // --check: seen down AND back up
+    var finished = false                 // --check: all passed, waiting to exit
     let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
     let joyBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
 
@@ -237,7 +238,8 @@ final class Monitor {
                 print("  ✓ \(k.padding(toLength: 15, withPad: " ", startingAt: 0)) \(checklist.count - left.count)/\(checklist.count)")
                 if left.isEmpty {
                     print("\nALL \(checklist.count) KEYS PASS (each seen pressed and released)")
-                    summary(); exit(0)
+                    finished = true
+                    exitWhenReleased()
                 }
             }
             for k in Set(down).subtracting(checklist) where !joystickKeys.contains(where: { $0.1 == k }) {
@@ -253,6 +255,23 @@ final class Monitor {
         let held = after.isEmpty ? "" : "   held: " + after.sorted().joined(separator: ", ")
         print(String(format: "%8.3fs %@  %@   %@%@", now.timeIntervalSince(start),
                      gap, hex, change, held))
+    }
+
+    // Exiting un-seizes the device, and macOS then acts on whatever is still
+    // down. Port-1 FIRE as the last item is the usual case: its release comes
+    // before those of the 8 keys it phantom-presses. So wait until nothing is
+    // held and no report has arrived for a moment.
+    func exitWhenReleased(waited: Double = 0) {
+        let held = labels(of: previous)
+        let quiet = lastReport.map { Date().timeIntervalSince($0) } ?? 1
+        if held.isEmpty && (quiet >= 0.25 || waited >= 1) { summary(); exit(0) }
+        if abs(waited - 1) < 0.01 {
+            let hint = held.contains("LEFT SHIFT") ? " (is SHIFT LOCK down?)" : ""
+            print("Release these to finish: \(held.sorted().joined(separator: ", "))\(hint)")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            self.exitWhenReleased(waited: waited + 0.05)
+        }
     }
 
     func checkStuck() {
@@ -273,7 +292,10 @@ final class Monitor {
         print(String(format: "\n%d reports in %.1f s (%d identical repeats), at most %d keys held at once",
                      reports, Date().timeIntervalSince(start), repeats, mostAtOnce))
         let held = labels(of: previous)
-        if !held.isEmpty { print("still held at exit: " + held.sorted().joined(separator: ", ")) }
+        if !held.isEmpty {
+            print("still held at exit: " + held.sorted().joined(separator: ", "))
+            print("  macOS now sees these as held: release them (SHIFT LOCK too), or unplug KEY2USB")
+        }
         if checkMode { remaining() }
     }
 }
@@ -375,7 +397,7 @@ let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
     monitor.heldSince = [:]
     IOHIDDeviceRegisterInputReportCallback(device, monitor.buffer, 64, reportCallback, nil)
     if checkMode {
-        print("\nPress and release every key below (SHIFT LOCK counts as LEFT SHIFT).")
+        print("\nPress and release every key below (SHIFT LOCK counts as LEFT SHIFT: leave it up).")
         monitor.remaining()
         print("")
     } else {
@@ -405,7 +427,7 @@ print("key2usbmon - waiting for \(productName) (USB \(String(format: "%04x:%04x"
 
 let stuckTimer = DispatchSource.makeTimerSource(queue: .main)
 stuckTimer.schedule(deadline: .now() + 1, repeating: 1)
-stuckTimer.setEventHandler { if !checkMode { monitor.checkStuck() } }
+stuckTimer.setEventHandler { if !monitor.finished { monitor.checkStuck() } }
 stuckTimer.resume()
 
 signal(SIGINT, SIG_IGN)

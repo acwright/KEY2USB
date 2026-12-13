@@ -65,6 +65,9 @@ reconnecting (the controller has reset).
 Lists all 65 keys (the 64 matrix keys plus RESTORE) and ticks each one off once
 it has been seen pressed **and** released, finishing with
 `ALL 65 KEYS PASS`. Add `--joy` to require the ten joystick contacts as well.
+It exits once nothing is held, so macOS doesn't act on keys that are still down.
+Leave SHIFT LOCK up: while it is down LEFT SHIFT reads as held, so it can't be
+ticked, and the check can't finish.
 A quick per-unit test before a cartridge ships.
 
 ### C128 mode (`--c128`)
