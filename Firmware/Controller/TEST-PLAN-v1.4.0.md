@@ -30,7 +30,7 @@ Notes:
 
 | # | Step | Expected | ✓ |
 |---|------|----------|---|
-| 1.1 | `make -C Firmware/Controller/hosttest` | `60 checks, 0 failures` | ☑ |
+| 1.1 | `make -C Firmware/Controller/hosttest` | `86 checks, 0 failures` | ☑ |
 | 1.2 | `make -C Software key2usbmon` | Builds with no errors | ☑ |
 | 1.3 | Flash the ATmega: `cd Firmware/Controller` then `pio run -t upload` for a 328, or `pio run -e atmega328p -t upload` for a 328P | minipro writes code and fuses without errors. Flashing erases the EEPROM, so the chip starts in VICE mode. | ☑ |
 | 1.4 | Put the chip in the cartridge, plug the cartridge in, connect USB to the Mac, power on | Splash shows **V1.3.0** (cartridge ROM unchanged) | ☐ |
@@ -47,9 +47,9 @@ Notes:
 |---|------|----------|---|
 | 3.1 | `sudo Software/key2usbmon --check --joy` and press every key, RESTORE and every stick contact | `ALL 75 KEYS PASS` | ☑ |
 | 3.2 | *(C128, jumper = C128)* `sudo Software/key2usbmon --c128 --check` | `ALL 89 KEYS PASS` | ☐ |
-| 3.3 | VICE (`x64sc`, Positional keymap): type a line of BASIC with shifted symbols | The characters on the keycaps appear | ☐ |
-| 3.4 | VICE: RUN/STOP + RESTORE | Warm reset to READY. | ☐ |
-| 3.5 | VICE: joysticks in both ports (Numpad on port 2, Keyset A on port 1) | Both sticks move and fire, as before | ☐ |
+| 3.3 | VICE (`x64sc`, Positional keymap): type a line of BASIC with shifted symbols | The characters on the keycaps appear | ☑ |
+| 3.4 | VICE: RUN/STOP + RESTORE | Warm reset to READY. | ☑ |
+| 3.5 | VICE: joysticks in both ports (Numpad on port 2, Keyset A on port 1) | Both sticks move and fire, as before | ☑ |
 | 3.6 | Leave it idle 10 minutes with `key2usbmon` running | No stuck keys and no stray reports | ☐ |
 
 ## 4. Mode switching and MiSTer mode (on the Mac)
@@ -63,7 +63,7 @@ Notes:
 | 4.5 | Hold M and press the **reset button** (don't power-cycle) | M is just a keypress. The mode doesn't change. | ☑ |
 | 4.6 | `sudo Software/key2usbmon --check --joy` in MiSTer mode; press every key, RESTORE and every stick contact | `ALL 75 KEYS PASS`. Spot checks in normal monitor mode: RESTORE shows usage 44 (F11); C= shows Tab; CTRL sets modifier bit 0; 6–0 show usages 5E–62 (keypad). | ☑ |
 | 4.7 | Monitor mode: hold port-2 **up + fire** | Hex column: the last three bytes become `00 81 01` | ☑ |
-| 4.8 | Monitor mode: hold port-1 **left** | The three bytes before those become `81 00 00`. Real C64 phantom keys from row 2 also appear; that's expected for port 1. | ☑ |
+| 4.8 | Monitor mode: hold port-1 **left** | The three bytes before those become `81 00 00`. No other keys appear (an occasional brief burst from row 2 is possible). | ☑ |
 | 4.9 | Hold port-2 fire while typing | Keys and the stick both reported, with nothing lost | ☑ |
 | 4.10 | Power off, **hold V**, power on | Disconnect/reconnect, then `VICE mode`. No V reported. | ☑ |
 | 4.11 | Repeat 3.1 | `ALL 75 KEYS PASS` in VICE mode again | ☑ |
@@ -111,7 +111,7 @@ would change the USB layout, so it needs fixing before the chip ships.
 | 7.2 | Does typing still work normally, given that MiSTer combines the keyboard and the port-1 stick into one device because they share a USB interface? | MiSTer's own input handling; Linux alone can't show it |
 | 7.3 | Does **Define Gamepad** accept a one-button stick, and does one mapping cover both sticks? | MiSTer menu behaviour |
 | 7.4 | Which stick does the core treat as port 1 and which as port 2? Is the core's swap-joysticks option needed? | Depends on MiSTer's player assignment |
-| 7.5 | How do port 1's phantom key presses (genuine C64 behaviour) affect games in the core? | Needs the core running real software |
+| 7.5 | Do two-player games work in the core, with port 1 not disturbing port 2? | Needs the core running real software |
 
 ## Notes / results
 
@@ -121,7 +121,9 @@ would change the USB layout, so it needs fixing before the chip ships.
 | 1.4 | Splash not viewed | No HDMI monitor on the C64 Ultimate. The EEPROM read back identical to the V1.3.0 ROM, and the cartridge runs. |
 | 2.1 | Pass, 2026-12-13 | Test-cart chip: `bcdDevice 1.40`, `VICE mode`, no port-2 joystick interface. |
 | 3.1 | Pass, 2026-12-13 | 75/75. W was missed in the first sweep (ticked by the port-1 down phantom), then pressed on its own: usage 1A down and up. |
+| 3.3, 3.4 | Pass, 2026-12-13 | |
 | 3.2 | Skipped on hardware, 2026-12-13 | Instead, the v1.3.0 and v1.4.0 firmware sources were run on the Mac with the same C64 and C128 key events in VICE mode: 621,154 USB reports, all identical. v1.3.0 passed the 89-key check on a real C128. |
+| 3.5 | Pass, 2026-12-13 | Both ports work; port 1 first needed VICE's Joystick Port #1 set to Keyset A. While a port-1 contact is held, VICE also shows port 2 as pressed ($DC00 = 64 seen with port-1 up). Cause: the phantom keys are sent as real keys, and with the row grounded by the emulated stick they pull the port-2 lines low. Same reports as v1.3.0, so not new in v1.4.0. Fixed the same day, see below. |
 | 4.1 | Pass on 2nd try, 2026-12-13 | VICE mode, disconnect, then MiSTer mode plus the port-2 interface; no M reported. On the 1st try M was released too early: it stayed in VICE mode and no M was reported. Power-on to the new mode being reported took about 5 s (counted by hand; the firmware allows 10 s to the cartridge's first SYNC). |
 | 4.2–4.4 | Pass, 2026-12-13 | Nothing reported on releasing M. Next power-on connected once, straight into MiSTer mode. M tapped later: 10 down, up after 120 ms. |
 | 4.5 | Pass, 2026-12-13 | No disconnect. M stayed held for 3.0 s, was released and pressed again 16 ms later when the cartridge restarted (its SYNC clears held keys, then the first scan finds M again), and was reported, not swallowed. |
@@ -132,3 +134,8 @@ would change the USB layout, so it needs fixing before the chip ships.
 | 4.10, 4.12 | Pass, 2026-12-13 | Holding V: MiSTer mode, disconnect, VICE mode. Holding V again: one connection, straight to VICE mode. No V reported either time. |
 | 4.11 | Pass, 2026-12-13 | 75/75 in VICE mode. SHIFT LOCK was on at the end; key2usbmon warned about it, waited, and exited once it was released, so the exit fix works on hardware. |
 | Note | | Only one joystick was available, moved between ports. Both sticks in use at the same time is untested. |
+| Firmware changed | 2026-12-13 | The controller now holds back port-1 phantom keys. Every result above is from the build before this. Both chips need reflashing, then repeat 3.1, 3.5, 4.1, 4.6 and 4.8. Off-hardware: 86 host checks; a random keyboard + stick model, 119,868 settled states, 0 wrong; with port 1 unused, 611,942 reports identical to v1.3.0. |
+| Reflash | Pass, 2026-12-13 | Both chips have the new build (identical read-back, fuses FF/DF/FC, EEPROM blank). The tests below used the chip to be mailed, in the test cartridge. |
+| 4.1, 4.6, 4.8 again | Pass, 2026-12-13 | M at power-on switched to MiSTer mode; 75/75 in MiSTer mode; every port-1 contact reported on its own. |
+| Port-1 fix | Pass, 2026-12-13 | 41 port-1 closures (24 in VICE mode, 17 in MiSTer mode): 40 clean. One burst of W, R and Y for 32 ms before JOY1 DOWN, released by itself (the known mid-scan limit). A held through a port-1 left stayed down in both modes. |
+| 3.1, 3.5 again | To confirm | VICE-mode 75/75 and port 2 staying quiet in VICE with the new build. |

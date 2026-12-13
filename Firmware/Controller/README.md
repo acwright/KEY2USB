@@ -270,8 +270,23 @@ Two things to know:
 - **Keypad usages can depend on NumLock** on some hosts. If port 2 misbehaves,
   either switch NumLock on or retarget those five entries.
 - The HID boot keyboard reports **6 non-modifier keys at once**, and
-  `keyDown()` silently drops past six. This is why the cartridge scans the
-  joysticks *before* the matrix: a held port-1 direction generates 8 phantom
-  key events, which would otherwise claim every slot and starve the real
-  joystick event. Port 1 remains inherently noisy — the phantoms are genuine
-  C64 behaviour — so port 2 is the one to use in practice.
+  `keyDown()` silently drops past six.
+
+### Port-1 phantom keys
+
+A closed port-1 contact grounds matrix row 0–4 (up, down, left, right, fire), so
+the cartridge sees every key of that row go down and reports them all. The
+controller passes on only the stick (v1.4.0 and later). Sending the phantoms as
+well does harm: the emulated C64 already grounds that row when it gets the
+stick, and with real keys held on top of it the port-2 lines read low too, so
+port 2 appears pressed whenever port 1 is used.
+
+- While a contact is closed, makes in its row are held back. A real C64 can't
+  see a key in that row either.
+- The cartridge reads the joysticks just before the matrix, so the contact's
+  event normally comes first. If it closes between the two reads, the phantoms
+  come first and reach the host briefly. They are released when the contact's
+  event arrives. A key held for longer than 100 ms before that is real and stays
+  down.
+- A key pressed while its row was hidden is sent once the contact has been open
+  and the row quiet for 100 ms.

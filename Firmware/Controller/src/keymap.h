@@ -152,6 +152,7 @@ static const uint8_t keymap[128] PROGMEM = {
      * indistinguishable from its own crosstalk - pressing left produced
      * A, D, G, J, L, which is exactly row 2 of the matrix. F8..F12 and the
      * keypad never appear in the keyboard table, so they are unambiguous.
+     * (Since v1.4.0 main.c holds the phantoms back; see rowKeyEvent.)
      */
     [JOY2_UP]    = HID_KP_8,
     [JOY2_DOWN]  = HID_KP_2,

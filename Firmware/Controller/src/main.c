@@ -21,6 +21,7 @@
 #include <avr/interrupt.h>
 #include <avr/pgmspace.h>
 #include <avr/eeprom.h>
+#include <string.h>
 #include <avr/wdt.h>
 #include <util/delay.h>
 
@@ -269,6 +270,22 @@ static uint8_t tapUsage;           /* C128: latch tap waiting to be released  */
 static uint8_t joy[2];
 static uint8_t joySends[2];
 
+/* Port-1 phantom keys. A closed port-1 contact grounds matrix row 0-4 (up,
+ * down, left, right, fire), so the cartridge sees all 8 keys of that row (11
+ * in the C128 bank) go down. They are not passed on: an emulated C64 grounds
+ * the same row itself when it gets the stick, and real keys held on top of
+ * that would also pull its port-2 lines low.
+ * Bitmaps per row, bit = column (keyID / 8). */
+#define PORT1_ROWS        5
+#define PORT1_KEYS        88       /* matrix 0..63 + C128 extended 64..87    */
+#define ROW_SETTLE_TICKS  25       /* 100 ms without an event from the row   */
+static uint16_t rowDown[PORT1_ROWS];   /* down, as the cartridge reports it  */
+static uint16_t rowSent[PORT1_ROWS];   /* passed on as pressed               */
+static uint16_t rowFresh[PORT1_ROWS];  /* ...only since the row last settled */
+static uint8_t  rowTick[PORT1_ROWS];   /* tick of the row's last event       */
+static uint8_t  rowBusy;               /* bit per row: not settled yet       */
+static uint8_t  rowGrounded;           /* bit per row: port-1 contact closed */
+
 /* V-USB marks an interrupt report as sent the moment it transmits it, without
  * waiting for the host's ACK (see asmcommon.inc). A report the host failed to
  * receive is simply gone. A host that sets an idle rate gets the state again
@@ -313,6 +330,9 @@ static uint8_t releaseAll(void)
         keys[i] = 0;
     }
     tapUsage = 0;
+    for (i = 0; i < PORT1_ROWS; i++)
+        rowDown[i] = rowSent[i] = rowFresh[i] = 0;
+    rowBusy = rowGrounded = 0;
     return held != 0;
 }
 
@@ -508,6 +528,84 @@ usbMsgLen_t usbFunctionSetup(uchar data[8])
 /* --------------------------------------------------------------------------
  *  Events from the cartridge
  * -------------------------------------------------------------------------- */
+/* Press or release every key of a row whose column bit is set in `cols`.
+ * Returns 1 if the report changed. */
+static uint8_t rowKeys(uint8_t row, uint16_t cols, uint8_t pressed)
+{
+    uint8_t keyID, changed = 0;
+    for (keyID = row; cols; keyID += 8, cols >>= 1)
+        if (cols & 1)
+            changed |= keyEvent(pressed | keyID);
+    return changed;
+}
+
+/* A key in a row that port 1 can ground. Returns 1 if the report changed. */
+static uint8_t rowKeyEvent(uint8_t ev)
+{
+    uint8_t  keyID = EV_KEYID(ev), row = keyID & 7;
+    uint16_t col = (uint16_t)1 << (keyID >> 3);
+
+    rowTick[row] = tick;
+    rowBusy |= (uint8_t)(1 << row);
+    if (ev & EV_PRESSED) {
+        rowDown[row] |= col;
+        if (rowGrounded & (1 << row))
+            return 0;                       /* phantom, or hidden by them */
+        rowSent[row]  |= col;
+        rowFresh[row] |= col;
+    } else {
+        rowDown[row]  &= ~col;
+        rowFresh[row] &= ~col;
+        if (!(rowSent[row] & col))
+            return 0;                       /* never passed on            */
+        rowSent[row]  &= ~col;
+    }
+    return keyEvent(ev);
+}
+
+/* A port-1 contact, before it is reported. Returns 1 if a key was released. */
+static uint8_t port1Contact(uint8_t ev)
+{
+    uint8_t  row = EV_KEYID(ev) - JOY1_UP, bit = (uint8_t)(1 << row);
+    uint16_t early;
+
+    if (!(ev & EV_PRESSED)) {               /* its phantoms release next  */
+        rowGrounded &= (uint8_t)~bit;
+        rowTick[row] = tick;
+        rowBusy |= bit;
+        return 0;
+    }
+    /* Keys that went down just before the contact did are its phantoms: it
+     * closed between the cartridge's joystick and matrix scans. A key held for
+     * longer is real and stays down. */
+    rowGrounded |= bit;
+    early = rowFresh[row];
+    rowFresh[row] = 0;
+    rowSent[row] &= ~early;
+    return rowKeys(row, early, 0);
+}
+
+/* Rows with no event for a while: anything still down but not passed on was
+ * really pressed while the stick hid it. Returns 1 if the report changed. */
+static uint8_t settleRows(void)
+{
+    uint8_t row, bit, changed = 0;
+    for (row = 0, bit = 1; row < PORT1_ROWS; row++, bit <<= 1) {
+        uint16_t hidden;
+        if (!(rowBusy & bit) || (rowGrounded & bit) ||
+            (uint8_t)(tick - rowTick[row]) < ROW_SETTLE_TICKS)
+            continue;
+        hidden = rowDown[row] & ~rowSent[row];
+        if (hidden && !memchr(keys, 0, sizeof(keys)))
+            continue;                       /* no free slot: try again later */
+        rowBusy &= (uint8_t)~bit;
+        rowFresh[row] = 0;
+        rowSent[row] |= hidden;
+        changed |= rowKeys(row, hidden, EV_PRESSED);
+    }
+    return changed;
+}
+
 static void handleEvent(uint8_t ev)
 {
     uint8_t keyID = EV_KEYID(ev);
@@ -545,9 +643,12 @@ static void handleEvent(uint8_t ev)
         }
     }
 
+    if (keyID >= JOY1_UP && keyID <= JOY1_FIRE && port1Contact(ev))
+        reportSends = REPORT_SENDS;
     if (mister && joyEvent(ev))
         return;
-    if (keyEvent(ev))
+    if (keyID < PORT1_KEYS && (keyID & 7) < PORT1_ROWS ? rowKeyEvent(ev)
+                                                       : keyEvent(ev))
         reportSends = REPORT_SENDS;
 }
 
@@ -671,6 +772,9 @@ static void loop(void)
         switchMode(want);
         return;
     }
+
+    if (rowBusy && settleRows())
+        reportSends = REPORT_SENDS;
 
     /* HID idle: resend the keyboard report every idleRate*4 ms. */
     if (idleRate != 0 && reportSends == 0 &&

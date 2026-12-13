@@ -242,16 +242,22 @@ with no configuration.
 
 ### A caveat worth knowing
 
-A held joystick direction grounds a line in the keyboard matrix, so it also
-**phantom-presses real keys** — exactly as it does on a real C64. This is
-inherent to the wiring, not a firmware choice, and it is left in place so the
-cartridge behaves like the bare machine.
+A held joystick direction grounds a line in the keyboard matrix, so on a real C64
+it also **phantom-presses real keys**. **Port 1** is hit hardest: a held
+direction or fire grounds a matrix *row*, pressing all 8 keys in it — which
+includes RETURN, INST/DEL and CLR/HOME.
 
-It hits **port 1** hardest: a held direction grounds a matrix *row*, pressing
-all 8 keys in it — which includes RETURN, INST/DEL and CLR/HOME. Expect stray
-keystrokes while a port-1 direction is held. **Port 2 is the one to use in
-practice**; it grounds a column instead, which only aliases if you are also
-pressing a key in that same column.
+- **Controller firmware v1.4.0** holds those keys back and sends only the stick.
+  The emulated C64 grounds the same row itself, so VICE can still show a stray
+  character while a port-1 direction is held, as a real C64 does. Now and then a
+  few of the keys get out for a moment, if the stick closes in the middle of a
+  keyboard scan.
+- **v1.3.0 and earlier** send them as real keystrokes. Besides the stray
+  characters, port 2 reads as pressed in VICE whenever port 1 is used, so use
+  port 2 for one-player games.
+
+Port 2 grounds a column instead, which only aliases if you are also pressing a
+key in that same column.
 
 ### Verifying your setup
 

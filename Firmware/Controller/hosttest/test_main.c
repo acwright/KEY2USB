@@ -4,8 +4,8 @@
  *  Compiles the real firmware source on the build machine against stand-ins
  *  for the AVR and V-USB headers (shim/), feeds it event bytes through the
  *  latch pins, and checks the USB reports and descriptors it produces.
- *  Covers the power-on mode selection, both key layouts and the MiSTer-mode
- *  joysticks. It cannot test USB timing or a real host: see the README.
+ *  Covers the power-on mode selection, both key layouts, the MiSTer-mode
+ *  joysticks and the port-1 phantom keys. It cannot test USB timing or a real host: see the README.
  *
  *  Run: make -C hosttest
  */
@@ -74,6 +74,7 @@ static void powerOn(uint8_t eepromMode)
     protocol = 1; c128 = 0; tapUsage = 0; tick = 0; uptime = 0; lastSent = 0;
     memset(keys, 0, sizeof keys); memset(crsrSent, 0, sizeof crsrSent);
     memset(joy, 0, sizeof joy); memset(joySends, 0, sizeof joySends);
+    releaseAll();                                   /* clears the row state */
     shim_eeprom[0] = eepromMode;
     shim_eeprom_writes = shim_connects = shim_disconnects = 0;
     nep1 = nep3 = 0;
@@ -296,6 +297,88 @@ static void testC128InMister(void)
     BREAK(JOY2_DOWN);
 }
 
+/* All 8 matrix keys of a row, in the cartridge's column order. */
+static void rowEvents(uint8_t row, uint8_t pressed)
+{
+    for (int col = 0; col < 8; col++)
+        ev(pressed | (col * 8 + row));
+}
+
+static void testPort1Phantoms(void)
+{
+    /* VICE: every contact types its own keypad key and nothing else. */
+    static const uint8_t kp[5] = { HID_KP_MINUS, HID_KP_PLUS, HID_KP_SLASH,
+                                   HID_KP_STAR, HID_KP_ENTER };
+    powerOn(0xFF);
+    ev(EV_SYNC);
+    advanceTicks(SELECT_WINDOW_TICKS + 1);
+    for (int r = 0; r < 5; r++) {
+        int from = nep1;
+        MAKE(JOY1_UP + r); rowEvents(r, EV_PRESSED);
+        CHECK(EP1_IS(0, 0, kp[r], 0, 0, 0, 0, 0), "contact %d: no phantoms", r);
+        BREAK(JOY1_UP + r); rowEvents(r, 0);
+        advanceTicks(ROW_SETTLE_TICKS + 1);
+        CHECK(EP1_IS(0, 0, 0, 0, 0, 0, 0, 0), "contact %d released", r);
+        CHECK(nep1 == from + 4, "contact %d: one press, one release", r);
+    }
+
+    /* Closed between the two scans: the phantoms come first. */
+    MAKE(10);                                       /* A, really held */
+    advanceTicks(ROW_SETTLE_TICKS + 1);
+    MAKE(58); MAKE(2); MAKE(18);                    /* CTRL, CRSR, D  */
+    MAKE(JOY1_LEFT);
+    CHECK(EP1_IS(0, 0, 0x04, HID_KP_SLASH, 0, 0, 0, 0),
+          "early phantoms released, the held A kept");
+
+    /* Other rows type normally; the real A outlives the stick. */
+    MAKE(9);                                        /* W: row 1 */
+    CHECK(EP1_IS(0, 0, 0x04, HID_KP_SLASH, 0x1A, 0, 0, 0), "W while left held");
+    BREAK(9);
+    BREAK(JOY1_LEFT); BREAK(2); BREAK(18); BREAK(58);
+    advanceTicks(ROW_SETTLE_TICKS + 1);
+    CHECK(EP1_IS(0, 0, 0x04, 0, 0, 0, 0, 0), "A still held afterwards");
+    BREAK(10);
+    CHECK(EP1_IS(0, 0, 0, 0, 0, 0, 0, 0), "A released");
+
+    /* D pressed while the stick hid it: shown once the stick is released. */
+    MAKE(JOY1_LEFT); rowEvents(2, EV_PRESSED);
+    BREAK(JOY1_LEFT);
+    for (int c = 0; c < 8; c++) if (c != 2) BREAK(c * 8 + 2);
+    CHECK(EP1_IS(0, 0, 0, 0, 0, 0, 0, 0), "not before the row settles");
+    advanceTicks(ROW_SETTLE_TICKS + 1);
+    CHECK(EP1_IS(0, 0, 0x07, 0, 0, 0, 0, 0), "then D appears");
+    BREAK(18);
+    CHECK(EP1_IS(0, 0, 0, 0, 0, 0, 0, 0), "D released");
+
+    /* A cartridge reset mid-press starts clean. */
+    MAKE(JOY1_FIRE); rowEvents(4, EV_PRESSED);
+    ev(EV_SYNC);
+    MAKE(36);
+    CHECK(EP1_IS(0, 0, 0x10, 0, 0, 0, 0, 0), "M types after SYNC");
+    BREAK(36);
+
+    /* MiSTer: the stick report only, no keyboard report at all. */
+    powerOn('M');
+    ev(EV_SYNC);
+    advanceTicks(SELECT_WINDOW_TICKS + 1);
+    int from = nep1;
+    MAKE(JOY1_FIRE); rowEvents(4, EV_PRESSED);
+    CHECK(EP1_IS(RID_JOY1, 0, 0, 1), "port 1 fire");
+    BREAK(JOY1_FIRE); rowEvents(4, 0);
+    advanceTicks(ROW_SETTLE_TICKS + 1);
+    int kb = 0;
+    for (int i = from; i < nep1; i++) kb += ep1[i][0] == RID_KEYBOARD;
+    CHECK(EP1_IS(RID_JOY1, 0, 0, 0) && kb == 0, "no keyboard reports");
+
+    /* C128: the extra columns are phantom-pressed too. */
+    powerOn(0xFF);
+    ev(EV_SYNC128);
+    advanceTicks(SELECT_WINDOW_TICKS + 1);
+    MAKE(JOY1_UP); rowEvents(0, EV_PRESSED);
+    MAKE(64); MAKE(72); MAKE(80);                   /* HELP, ESC, ALT */
+    CHECK(EP1_IS(0, 0, HID_KP_MINUS, 0, 0, 0, 0, 0), "C128 extras held back");
+}
+
 int main(void)
 {
     testViceDefault();
@@ -304,6 +387,7 @@ int main(void)
     testSameModeNoop();
     testWindowCloses();
     testC128InMister();
+    testPort1Phantoms();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
