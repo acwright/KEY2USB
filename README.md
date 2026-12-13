@@ -351,10 +351,17 @@ remapping (any firmware).
 
 ### MiSTer mode (experimental)
 
-Hold **M** while switching the C64 on. The controller saves the choice and stays
-in MiSTer mode at every power-on until you hold **V** at power-on, which returns
-it to VICE mode. VICE mode is the default: a new or reprogrammed chip always
-starts there. Details are in the
+Hold **M** while switching the C64 on, and **keep holding it until the KEY2USB
+splash screen appears** (about 5 seconds on a C64 Ultimate). If you let go too
+early, the mode doesn't change; switch off and try again. Use the power switch:
+the reset button doesn't change the mode.
+
+The controller saves the choice and stays in MiSTer mode at every power-on until
+you hold **V** the same way, which returns it to VICE mode. VICE mode is the
+default: a new or reprogrammed chip always starts there.
+
+When the mode changes, KEY2USB first connects in the old mode, then disconnects
+and reconnects in the new one. That is normal. Details are in the
 [controller README](Firmware/Controller/README.md#host-modes).
 
 In MiSTer mode:

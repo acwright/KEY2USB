@@ -162,10 +162,10 @@ uses the whole keypad for the C128 keypad.
 
 Host modes
 ----------
-Hold a key while switching the computer on to choose how the controller
-presents itself. The choice is saved in the ATmega's EEPROM and kept until
-changed. Reprogramming the chip erases the EEPROM, so a freshly flashed chip
-starts in VICE mode.
+Hold a key while switching the computer on, and keep holding it until the splash
+screen appears, to choose how the controller presents itself. The choice is saved
+in the ATmega's EEPROM and kept until changed. Reprogramming the chip erases the
+EEPROM, so a freshly flashed chip starts in VICE mode.
 
 | Hold | Mode | What the host sees |
 |------|------|--------------------|
