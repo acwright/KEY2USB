@@ -80,11 +80,16 @@ let viceModifierKeys: [(UInt8, String)] = [
 let misterModifierKeys: [(UInt8, String)] = [
     (0, "CTRL"), (1, "LEFT SHIFT"), (5, "RIGHT SHIFT"),
 ]
+// Controller v1.4.0 sent 6-0 as keypad digits (0x5E...); v1.4.1 sends the main
+// row, changed to suit the core while SHIFT is held (see labels(of:)).
 let misterKeys: [(UInt8, String)] = [
     (0x2B, "C="), (0x2E, "+"), (0x2D, "-"), (0x31, "£"), (0x43, "="),
     (0x42, "↑"), (0x5E, "6"), (0x5F, "7"), (0x60, "8"), (0x61, "9"),
     (0x62, "0"), (0x44, "RESTORE"),
 ]
+// Host digit -> C64 key while SHIFT is held (hostDigit() in main.c). SHIFT+0 is
+// sent as a plain 0, so LEFT/RIGHT SHIFT shows as released meanwhile.
+let misterShiftedDigits: [UInt8: String] = [0x24: "6", 0x23: "7", 0x26: "8", 0x27: "9"]
 // Set when the cartridge turns out to be in MiSTer mode (see matchCallback).
 var misterMode = false
 var modifierKeys: [(UInt8, String)] { misterMode ? misterModifierKeys : viceModifierKeys }
@@ -103,8 +108,8 @@ let c128Keys: [(UInt8, String)] = [
     (0x63, "KP ."), (0x56, "KP +"), (0x57, "KP -"), (0x58, "KP ENTER"),
 ]
 // Later tables win. In MiSTer mode the sticks are not keys at all, and the
-// main-row 6-0 and the moved keys come from misterKeys (the C128 bank keeps
-// the x128 layout in either mode).
+// moved keys come from misterKeys (the C128 bank keeps the x128 layout in
+// either mode).
 var usageNames: [UInt8: String] {
     let tables = c128Mode ? matrixKeys + c128Keys
                : misterMode ? matrixKeys + misterKeys
@@ -122,7 +127,8 @@ func labels(of state: [UInt8]) -> Set<String> {
         held.insert(mods.first { $0.0 == bit }?.1 ?? "MOD bit\(bit)")
     }
     for usage in state[2..<8] where usage != 0 {
-        held.insert(names[usage] ?? String(format: "HID 0x%02X", usage))
+        let digit = misterMode && !c128Mode && state[0] & 0x22 != 0 ? misterShiftedDigits[usage] : nil
+        held.insert(digit ?? names[usage] ?? String(format: "HID 0x%02X", usage))
     }
     for (port, at) in [(1, 8), (2, 11)] {
         let x = Int8(bitPattern: state[at]), y = Int8(bitPattern: state[at + 1])

@@ -90,6 +90,10 @@ bytes are added after the keyboard's in the hex column. `--check --joy` works as
 in VICE mode, so a Mac can check a MiSTer-mode chip end to end before it goes
 into a MiSTer.
 
+From v1.4.1, SHIFT + 6–9 show the C64 key you pressed, but the hex column holds a
+different host digit (SHIFT+6 goes out as `24`, host 7), because the core swaps them
+back. SHIFT+0 goes out as a plain 0, so SHIFT shows as released while 0 is down.
+
 The key names come from a copy of `Firmware/Controller/src/keymap.h` kept in
 `key2usbmon.swift`; if you retarget the keymap, update that table too (unknown
 usages still show as `HID 0xNN`).

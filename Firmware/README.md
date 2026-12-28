@@ -63,11 +63,21 @@ Both firmwares share a version number. The cartridge shows it on its splash
 screen; the controller reports it as the USB `bcdDevice` (`1.20` = v1.2.0,
 visible in `Software/key2usbmon`).
 
+**v1.4.1** — controller only; the cartridge is unchanged and still shows
+V1.3.0 on its splash screen. VICE mode is unchanged.
+- MiSTer mode: 6, 7, 8, 9 and 0 work again. v1.4.0 sent them as keypad digits,
+  which the MiSTer C64 core has ignored since its May 2026 keyboard change. They
+  now go out as the main-row digits, adjusted while SHIFT is held to cancel the
+  core's own SHIFT+digit changes. Checked against a model of the core's logic;
+  **not yet run on hardware**, on a MiSTer or otherwise. See the
+  [controller README](Controller/README.md#mister-mode).
+- `key2usbmon` names the new SHIFT+digit reports correctly.
+
 **v1.4.0** — controller only; the cartridge is unchanged and still shows
 V1.3.0 on its splash screen.
 - Host modes, chosen by a key held at power-on and saved in the ATmega's
   EEPROM: **V** = VICE (the default, identical to v1.3.0 on the USB side) and
-  **M** = MiSTer (experimental, untested on a MiSTer). MiSTer mode uses the
+  **M** = MiSTer (experimental). MiSTer mode uses the
   MiSTer C64 core's layout, with RESTORE on F11 and SHIFT+6..9 corrected, and
   turns both joystick ports into USB game controllers. See the
   [controller README](Controller/README.md#host-modes).

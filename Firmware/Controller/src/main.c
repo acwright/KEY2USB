@@ -10,9 +10,8 @@
  *
  *    V  VICE (the default). A HID boot keyboard, byte for byte what v1.3.0
  *       presented; the joystick ports arrive as keypad keys.
- *    M  MiSTer (experimental, UNTESTED on a MiSTer). The MiSTer C64 core's key
- *       layout (keymapMister in keymap.h), and both joystick ports as USB
- *       game controllers.
+ *    M  MiSTer (experimental). The MiSTer C64 core's key layout (keymapMister
+ *       in keymap.h), and both joystick ports as USB game controllers.
  *
  *  The two firmware halves share only the event byte; see src/protocol.h.
  */
@@ -419,17 +418,106 @@ static uint8_t joyEvent(uint8_t ev)
     return 1;
 }
 
+/* MiSTer mode, C64 bank: digits 6-0.
+ *
+ * The core turns PC keycaps into C64 keys, so while SHIFT is held it presses
+ * a different digit key from the one the host sent (fpga64_keyboard.vhd):
+ *
+ *     host SHIFT +   6   7   8   9   0
+ *     C64  SHIFT +   7   6   *   8   9
+ *
+ * keys[] holds the key really pressed; hostDigit() picks the one that makes
+ * the core press it. SHIFT+0 can't be reached that way. It types a plain 0 on
+ * a C64, so it goes out as 0 without the SHIFT while it is the only key down,
+ * and is left out while others are (they need the SHIFT). */
+#define IS_DIGIT(u)  ((u) >= HID_6 && (u) <= HID_0)
+
+static uint8_t hostDigit(uint8_t usage)
+{
+    switch (usage) {               /* SHIFT is held                       */
+    case HID_6: return HID_7;
+    case HID_7: return HID_6;
+    case HID_8: return HID_9;
+    case HID_9: return HID_0;
+    default:    return 0;          /* 0: see above                        */
+    }
+}
+
 static uint8_t buildKeyboard(uint8_t *p)
 {
-    uint8_t i;
+    uint8_t i, mods = modifiers, fix = 0;
+
+    if (mister && !c128 && (mods & MOD_SHIFTS)) {
+        uint8_t others = 0, zero = 0;
+        for (i = 0; i < 6; i++) {
+            if (keys[i] == HID_0) zero = 1;
+            else                  others |= keys[i];
+        }
+        if (zero && !others)
+            mods &= (uint8_t)~MOD_SHIFTS;
+        else
+            fix = 1;
+    }
     if (mister)
         *p++ = RID_KEYBOARD;       /* [ID][modifiers][keys x6]            */
-    *p++ = modifiers;
+    *p++ = mods;
     if (!mister)
         *p++ = 0;                  /* [modifiers][reserved][keys x6]      */
     for (i = 0; i < 6; i++)
-        *p++ = keys[i];
+        *p++ = (fix && IS_DIGIT(keys[i])) ? hostDigit(keys[i]) : keys[i];
     return 8;
+}
+
+/* The next keyboard report for EP1.
+ *
+ * In MiSTer mode SHIFT must not change while the host holds a digit 6-0: the
+ * core would press another digit key at once (release SHIFT before the 6 of
+ * SHIFT+6, and it sees a 7). Changing both in one report is no better. Linux
+ * passes on the modifiers first, and MiSTer handles one event per pass of its
+ * main loop. So the digit is released first, in a report of its own, and
+ * stays released until it is pressed again: pressing it again here would type
+ * it a second time. */
+static uint8_t kbSent[8];          /* MiSTer mode: last keyboard report   */
+static uint8_t kbDigits;           /* ...and the C64 digits in it, by bit */
+static uint8_t liftSends;          /* times "digit released" still goes   */
+
+#define DIGIT_BIT(u) ((uint8_t)(1 << ((u) - HID_6)))
+
+static void nextKeyboard(uint8_t *p)
+{
+    uint8_t i;
+
+    buildKeyboard(p);
+    if (!mister) {
+        reportSends--;
+        return;
+    }
+    /* Swapping one SHIFT for the other counts as a change too: the first may
+     * be let go before the second goes down. */
+    if (kbDigits && ((p[1] | kbSent[1]) & MOD_SHIFTS) &&
+        !(p[1] & kbSent[1] & MOD_SHIFTS)) {
+        for (i = 0; i < 6; i++) {
+            if (IS_DIGIT(kbSent[2 + i]))
+                kbSent[2 + i] = 0;
+            if (IS_DIGIT(keys[i]) && (kbDigits & DIGIT_BIT(keys[i])))
+                keys[i] = 0;
+        }
+        kbDigits  = 0;
+        liftSends = REPORT_SENDS;
+    }
+    if (liftSends) {
+        liftSends--;
+        memcpy(p, kbSent, 8);
+        reportSends = REPORT_SENDS;    /* the new state follows           */
+        return;
+    }
+    memcpy(kbSent, p, 8);
+    kbDigits = 0;
+    if (!c128)
+        for (i = 0; i < 6; i++)
+            if (IS_DIGIT(keys[i]) && p[2 + i])
+                kbDigits |= DIGIT_BIT(keys[i]);
+    reportSends--;
 }
 
 static int8_t axis(uint8_t s, uint8_t neg, uint8_t pos)
@@ -698,6 +786,7 @@ static void switchMode(uint8_t wantMister)
     for (port = 0; port < 2; port++)
         joy[port] = joySends[port] = 0;
     reportSends = 0;
+    kbDigits    = liftSends = 0;
     idleRate    = 0;
     protocol    = 1;
 
@@ -784,8 +873,8 @@ static void loop(void)
     /* EP1: the keyboard, and in MiSTer mode also the port-1 joystick. */
     if (usbInterruptIsReady()) {
         if (reportSends) {
-            usbSetInterrupt(txBuffer, buildKeyboard(txBuffer));
-            reportSends--;
+            nextKeyboard(txBuffer);
+            usbSetInterrupt(txBuffer, 8);
             lastSent = tick;
             if (reportSends == 0 && tapUsage) {   /* tap pressed: release */
                 keyUp(tapUsage);

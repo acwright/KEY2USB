@@ -36,6 +36,11 @@
 /* Common HID usages for readability. */
 #define HID_NONE      0x00
 #define HID_A         0x04
+#define HID_6         0x23      /* main row: 6 7 8 9 0 = 0x23..0x27 */
+#define HID_7         0x24
+#define HID_8         0x25
+#define HID_9         0x26
+#define HID_0         0x27
 #define HID_ENTER     0x28
 #define HID_ESC       0x29
 #define HID_BSPACE    0x2A
@@ -229,12 +234,14 @@ static const uint8_t keymap128[][2] PROGMEM = {
  *  differs from VICE's (MiSTer-devel/C64_MiSTer rtl/fpga64_keyboard.vhd, read
  *  December 2026; host key -> PS/2 code per Main_MiSTer input.cpp ev2ps2[]).
  *  Applies to the C64 bank only: the C128 bank keeps the x128 layout above.
- *  Everything not listed maps exactly as in keymap[]. UNTESTED on a MiSTer.
+ *  Everything not listed maps exactly as in keymap[].
  *
- *  Digits 6-0 go out as KEYPAD digits. The core rewrites the main-row digits
- *  for PC keycaps (host Shift+8 becomes C64 '*', Shift+9 becomes '(' and so
- *  on), which garbles a real C64 keyboard's SHIFT+6..9. The keypad digits are
- *  separate PS/2 codes that the core maps straight to the C64 digit keys.
+ *  Digits 6-0 are not here either, although SHIFT needs care with them: the
+ *  core rewrites the main-row digits for PC keycaps (host Shift+8 becomes C64
+ *  '*', Shift+9 becomes '(' and so on). main.c undoes that when it builds the
+ *  report; see hostDigit(). v1.4.0 sent KEYPAD digits instead, which the core
+ *  has ignored for 6-0 since its May 2026 change (commit 011ddf3): it now sets
+ *  those five C64 keys from the main-row digits alone, on every clock.
  *
  *  Joysticks are not here: in MiSTer mode they are USB game controllers.
  * ------------------------------------------------------------------------- */
@@ -246,11 +253,6 @@ static const uint8_t keymapMister[][2] PROGMEM = {
     { 48, 0x31 },           /* POUND      -> host '\'   (core: pound)       */
     { 53, HID_F(10) },      /* =          -> F10        (core: =)           */
     { 54, HID_F(9) },       /* UP ARROW   -> F9         (core: up arrow)    */
-    { 19, HID_KP(6) },      /* 6 */
-    { 24, HID_KP(7) },      /* 7 */
-    { 27, HID_KP(8) },      /* 8 */
-    { 32, HID_KP(9) },      /* 9 */
-    { 35, HID_KP(0) },      /* 0 */
     { KEY_RESTORE, HID_F(11) },   /* core: F11 = RESTORE (Page Up = tape play) */
 };
 

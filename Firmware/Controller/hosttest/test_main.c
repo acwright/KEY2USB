@@ -5,11 +5,14 @@
  *  for the AVR and V-USB headers (shim/), feeds it event bytes through the
  *  latch pins, and checks the USB reports and descriptors it produces.
  *  Covers the power-on mode selection, both key layouts, the MiSTer-mode
- *  joysticks and the port-1 phantom keys. It cannot test USB timing or a real host: see the README.
+ *  joysticks, the port-1 phantom keys, and the digits 6-0 against a model of
+ *  the MiSTer C64 core's keyboard logic. It cannot test USB timing or a real
+ *  host: see the README.
  *
  *  Run: make -C hosttest
  */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define main firmware_main
@@ -73,6 +76,7 @@ static void powerOn(uint8_t eepromMode)
     pendingMode = 0; modifiers = 0; reportSends = 0; idleRate = 0;
     protocol = 1; c128 = 0; tapUsage = 0; tick = 0; uptime = 0; lastSent = 0;
     memset(keys, 0, sizeof keys); memset(crsrSent, 0, sizeof crsrSent);
+    kbDigits = liftSends = 0; memset(kbSent, 0, sizeof kbSent);
     memset(joy, 0, sizeof joy); memset(joySends, 0, sizeof joySends);
     releaseAll();                                   /* clears the row state */
     shim_eeprom[0] = eepromMode;
@@ -184,9 +188,9 @@ static void testSelectMister(void)
     static const struct { uint8_t key, usage; const char *name; } m[] = {
         { 40, 0x2E, "+ = host =" }, { 43, 0x2D, "- = host -" },
         { 48, 0x31, "pound = host \\" }, { 53, 0x43, "= = F10" },
-        { 54, 0x42, "up arrow = F9" }, { 19, 0x5E, "6 = KP6" },
-        { 24, 0x5F, "7 = KP7" }, { 27, 0x60, "8 = KP8" },
-        { 32, 0x61, "9 = KP9" }, { 35, 0x62, "0 = KP0" },
+        { 54, 0x42, "up arrow = F9" }, { 19, HID_6, "6 = host 6" },
+        { 24, HID_7, "7 = host 7" }, { 27, HID_8, "8 = host 8" },
+        { 32, HID_9, "9 = host 9" }, { 35, HID_0, "0 = host 0" },
         { 10, 0x04, "A unchanged" }, { 63, HID_ESC, "RUN/STOP = Esc" },
         { 51, HID_HOME, "CLR/HOME = Home" },
     };
@@ -197,7 +201,7 @@ static void testSelectMister(void)
     }
 
     MAKE(15); MAKE(27);                             /* LSHIFT + 8 = ( */
-    CHECK(EP1_IS(RID_KEYBOARD, 0x02, 0x60, 0, 0, 0, 0, 0), "SHIFT+8 = Shift+KP8");
+    CHECK(EP1_IS(RID_KEYBOARD, 0x02, HID_9, 0, 0, 0, 0, 0), "SHIFT+8 = Shift+9");
     BREAK(27); BREAK(15);
 
     /* Joysticks */
@@ -286,15 +290,210 @@ static void testC128InMister(void)
     MAKE(4);                                        /* F1: x128 layout wins */
     CHECK(EP1_IS(RID_KEYBOARD, 0, HID_F(1), 0, 0, 0, 0, 0), "C128 F1 = F1");
     BREAK(4);
-    MAKE(19);                                       /* 6: no keypad remap */
-    CHECK(EP1_IS(RID_KEYBOARD, 0, 0x23, 0, 0, 0, 0, 0), "C128 6 = 6");
-    BREAK(19);
+    MAKE(15); MAKE(19);                             /* SHIFT+6: untouched */
+    CHECK(EP1_IS(RID_KEYBOARD, 0x02, HID_6, 0, 0, 0, 0, 0), "C128 SHIFT+6 = Shift+6");
+    BREAK(19); BREAK(15);
     MAKE(KEY_CAPS);                                 /* latch tap still works */
     CHECK(EP1_IS(RID_KEYBOARD, 0, 0, 0, 0, 0, 0, 0) && ep1HadUsage(0, HID_F(12)),
           "CAPS tap pressed then released");
     MAKE(JOY2_DOWN);
     CHECK(EP3_IS(0, 0x7F, 0), "C128 bank joystick on EP3");
     BREAK(JOY2_DOWN);
+}
+
+/* ---- MiSTer C64 core model ------------------------------------------------
+ * The SHIFT and digit logic of C64_MiSTer rtl/fpga64_keyboard.vhd. `latched`
+ * picks the version before commit 011ddf3 (May 2026), which decided by SHIFT
+ * at the moment a key moved; since then the C64 keys follow the main-row
+ * digits and SHIFT on every clock, and keypad 6-0 have no effect.
+ * Digits are bits 0-4 = 6 7 8 9 0. */
+typedef struct {
+    int latched, shift;            /* shift: bit per host SHIFT key       */
+    uint8_t phys, key;             /* host digits; C64 digit keys pressed */
+    int star;                      /* key_8s: SHIFT+8 pressed as '*'      */
+} core_t;
+
+static void coreSet(uint8_t *bits, int n, int on)
+{
+    if (on) *bits |= (uint8_t)(1 << n); else *bits &= (uint8_t)~(1 << n);
+}
+
+static void coreEvent(core_t *c, uint8_t usage, int down)
+{
+    /* host digit -> C64 digit while SHIFT is held; -1 = '*' */
+    static const int shifted[5] = { 1, 0, -1, 2, 3 };
+    int n = usage - HID_6;
+
+    if (usage == HID_LSHIFT || usage == HID_RSHIFT) {
+        int bit = usage == HID_LSHIFT ? 1 : 2;
+        c->shift = down ? c->shift | bit : c->shift & ~bit;
+    } else if (n >= 0 && n < 5) {
+        coreSet(&c->phys, n, down);
+        if (c->latched) {
+            coreSet(&c->key, n, down && !c->shift);
+            if (shifted[n] < 0) c->star = down && c->shift;
+            else coreSet(&c->key, shifted[n], down && c->shift);
+        }
+    } else if (c->latched && usage >= HID_KP(6) && usage <= HID_KP(0)) {
+        coreSet(&c->key, usage - HID_KP(6), down);
+    }
+    if (!c->latched) {
+        c->key  = c->shift ? 0 : c->phys;
+        c->star = c->shift && (c->phys & 4);
+        for (n = 0; n < 5 && c->shift; n++)
+            if (shifted[n] >= 0 && (c->phys & (1 << n)))
+                c->key |= (uint8_t)(1 << shifted[n]);
+    }
+}
+
+/* Digits keyIDs in the model's bit order. */
+static const uint8_t digitKey[5] = { 19, 24, 27, 32, 35 };
+
+static core_t core;
+static uint8_t corePrev[8];        /* last keyboard report the host saw    */
+static int     coreAt;             /* next ep1[] entry to play             */
+static uint8_t coreEver, corePresses[5];   /* digits seen since coreMark() */
+static int     coreStar;
+
+static void coreMark(void)
+{
+    coreEver = 0; coreStar = 0;
+    memset(corePresses, 0, sizeof corePresses);
+}
+
+static void coreStep(uint8_t usage, int down)
+{
+    uint8_t was = core.key;
+    coreEvent(&core, usage, down);
+    coreEver |= core.key;
+    coreStar |= core.star;
+    for (int d = 0; d < 5; d++)
+        corePresses[d] += (core.key & ~was) >> d & 1;
+}
+
+/* Play the reports sent since last time, as Linux (hid_input_field) hands
+ * them on: modifiers first, then slot by slot the release and the press.
+ * MiSTer passes the core one such event at a time, so every step counts. */
+static void corePlay(void)
+{
+    for (; coreAt < nep1; coreAt++) {
+        const uint8_t *r = ep1[coreAt];
+        if (r[0] != RID_KEYBOARD) continue;
+        for (int b = 0; b < 8; b++)
+            if ((r[1] ^ corePrev[1]) & (1 << b))
+                coreStep(0xE0 + b, r[1] >> b & 1);
+        for (int i = 2; i < 8; i++) {
+            if (corePrev[i] && !memchr(r + 2, corePrev[i], 6))
+                coreStep(corePrev[i], 0);
+            if (r[i] && !memchr(corePrev + 2, r[i], 6))
+                coreStep(r[i], 1);
+        }
+        memcpy(corePrev, r, 8);
+    }
+}
+
+static void coreReset(int latched)
+{
+    memset(&core, 0, sizeof core); memset(corePrev, 0, sizeof corePrev);
+    core.latched = latched;
+    powerOn('M');
+    ev(EV_SYNC);
+    advanceTicks(SELECT_WINDOW_TICKS + 1);
+    coreAt = nep1;
+    coreMark();
+}
+
+static void testMisterDigits(int latched)
+{
+    const char *v = latched ? "old core" : "new core";
+
+    for (int d = 0; d < 5; d++) {
+        const uint8_t k = digitKey[d], bit = (uint8_t)(1 << d);
+        static const uint8_t shifts[2] = { 15, 52 };
+        const int name = "67890"[d];
+
+        coreReset(latched);
+        MAKE(k); corePlay();
+        CHECK(core.key == bit && !core.shift, "%s: %c", v, name);
+        BREAK(k); corePlay();
+        CHECK(coreEver == bit && !core.key && corePresses[d] == 1, "%s: only %c", v, name);
+
+        for (int s = 0; s < 2; s++) {
+            /* SHIFT+digit, digit released first */
+            coreReset(latched);
+            MAKE(shifts[s]); MAKE(k); corePlay();
+            CHECK(core.key == bit && !core.star, "%s: SHIFT+%c", v, name);
+            CHECK(!core.shift == (d == 4), "%s: SHIFT with %c", v, name);
+            BREAK(k); corePlay();
+            CHECK(core.shift && !core.key, "%s: SHIFT stays after %c", v, name);
+            BREAK(shifts[s]); corePlay();
+            CHECK(coreEver == bit && !coreStar && corePresses[d] == 1,
+                  "%s: SHIFT+%c types once, nothing else", v, name);
+
+            /* SHIFT released first, as fast typists do */
+            coreReset(latched);
+            MAKE(shifts[s]); MAKE(k); BREAK(shifts[s]); BREAK(k); corePlay();
+            CHECK(coreEver == bit && !coreStar && corePresses[d] == 1 && !core.key && !core.shift,
+                  "%s: SHIFT up before %c", v, name);
+
+            /* SHIFT pressed while the digit is still down */
+            coreReset(latched);
+            MAKE(k); MAKE(shifts[s]); MAKE(10); corePlay();
+            CHECK(core.shift && memchr(corePrev + 2, 0x04, 6), "%s: %c then SHIFT+A", v, name);
+            BREAK(k); BREAK(10); BREAK(shifts[s]); corePlay();
+            CHECK(coreEver == bit && !coreStar && corePresses[d] == 1,
+                  "%s: %c then SHIFT", v, name);
+
+            /* both let go before the next report leaves */
+            coreReset(latched);
+            MAKE(shifts[s]); MAKE(k);
+            shim_ep1_ready = 0;
+            BREAK(k); BREAK(shifts[s]);
+            shim_ep1_ready = 1; pump(); corePlay();
+            CHECK(coreEver == bit && !coreStar && !core.key && !core.shift,
+                  "%s: SHIFT and %c up together", v, name);
+        }
+    }
+
+    /* Rolling from SHIFT+0 to SHIFT+6 brings the SHIFT back. */
+    coreReset(latched);
+    MAKE(15); MAKE(35); MAKE(19); corePlay();
+    CHECK(core.shift && core.key == 1, "%s: SHIFT+0 rolls to SHIFT+6", v);
+    BREAK(35); BREAK(19); BREAK(15); corePlay();
+    CHECK(coreEver == 0x11 && !coreStar && !core.key, "%s: only 0 and 6", v);
+
+    /* Random typing: SHIFTs, digits and A in any order, one to three events
+     * per report. No digit may ever appear, even between two events, that was
+     * not down on the C64 just then, and nothing may stay down at the end. */
+    static const uint8_t pool[8] = { 19, 24, 27, 32, 35, 15, 52, 10 };
+    int bad = 0, retyped = 0;
+    srand(1);
+    for (int run = 0; run < 4000; run++) {
+        int down = 0;
+        coreReset(latched);
+        for (int n = 0; n < 12; n++) {
+            int before = down, seen = down, made[5] = { 0 };
+            coreMark();
+            shim_ep1_ready = 0;
+            for (int m = rand() % 3; m >= 0; m--) {
+                int k = rand() % 8;
+                if ((before ^ down) >> k & 1) continue;  /* once per report */
+                down ^= 1 << k; seen |= down;
+                if (k < 5 && (down >> k & 1)) made[k] = 1;
+                ev((down >> k & 1 ? 0x80 : 0) | pool[k]);
+            }
+            shim_ep1_ready = 1; pump(); corePlay();
+            bad += (coreEver & ~seen) || coreStar;
+            for (int d = 0; d < 4; d++)       /* 0 may wait for the others */
+                retyped += corePresses[d] > made[d];
+        }
+        for (int k = 0; k < 8; k++)
+            if (down >> k & 1) BREAK(pool[k]);
+        corePlay();
+        bad += core.key || core.shift || core.star;
+    }
+    CHECK(!bad, "%s: %d wrong or stuck digits in random typing", v, bad);
+    CHECK(!retyped, "%s: %d digits typed twice", v, retyped);
 }
 
 /* All 8 matrix keys of a row, in the cartridge's column order. */
@@ -387,6 +586,8 @@ int main(void)
     testSameModeNoop();
     testWindowCloses();
     testC128InMister();
+    testMisterDigits(0);
+    testMisterDigits(1);
     testPort1Phantoms();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;

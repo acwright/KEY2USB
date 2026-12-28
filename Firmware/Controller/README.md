@@ -73,7 +73,7 @@ to obdev's *serial-number* set, whose rules let a device omit the serial number
 when it relies only on the operating system's default class driver — true for
 a HID keyboard. See V-USB's `USB-IDs-for-free.txt`.
 
-`bcdDevice` carries the firmware version (`1.40` = v1.4.0).
+`bcdDevice` carries the firmware version (`1.41` = v1.4.1).
 
 Reliability
 -----------
@@ -170,7 +170,7 @@ EEPROM, so a freshly flashed chip starts in VICE mode.
 | Hold | Mode | What the host sees |
 |------|------|--------------------|
 | **V** (or nothing on a new chip) | **VICE** | A HID boot keyboard with the VICE-positional layout. Byte for byte the same descriptors and reports as v1.3.0. Joysticks are keypad keys. |
-| **M** | **MiSTer** (experimental) | The MiSTer C64 core's layout, and both joystick ports as USB game controllers. **Untested on a MiSTer.** |
+| **M** | **MiSTer** (experimental) | The MiSTer C64 core's layout, and both joystick ports as USB game controllers. |
 
 How the switch works: the cartridge sends SYNC as it starts and then reports any
 key already held on its first scan. So the controller takes the first key make
@@ -198,10 +198,27 @@ read in December 2026:
 | £ | host `\` | the core's £ |
 | `=` | F10 | the core's `=` |
 | ↑ | F9 | the core's ↑ |
-| 6 7 8 9 0 | keypad 6 7 8 9 0 | the core rewrites main-row SHIFT+digits for PC keycaps; keypad digits reach the C64 digit keys unchanged |
+| SHIFT + 6 7 8 9 | host SHIFT + 7 6 9 0 | the core rewrites SHIFT+digits for PC keycaps; this cancels it out |
+| SHIFT + 0 | host 0, without SHIFT | no host key gives the core SHIFT+0; on a C64 it types a plain 0 anyway |
 | RESTORE | F11 | the core's RESTORE (Page Up starts its tape) |
 
 The C128 bank keeps the `x128` layout in both modes.
+
+**SHIFT and 6–0.** The core works out its C64 digit keys from the host digits and
+SHIFT on every clock, so if SHIFT changes while the host holds a digit, a different
+digit is typed at once. Changing both in one report doesn't help: Linux passes on
+the modifiers first, and MiSTer handles one event at a time. So when SHIFT changes
+with a digit still down, the controller first sends a report with the digit
+released, then the SHIFT change (about 20 ms later). The digit stays released until
+it is pressed again. SHIFT+0 is left out while other keys are down, because they
+need the SHIFT.
+
+v1.4.0 sent 6–0 as keypad digits to avoid all this. The core ignores those since
+[commit 011ddf3](https://github.com/MiSTer-devel/C64_MiSTer/commit/011ddf320e)
+(May 2026): it now sets those five keys from the main row alone.
+
+**Status.** One user tried v1.4.0 on a MiSTer. RESTORE and the joysticks worked, and
+6–0 did not. The v1.4.1 fix has not been run on hardware yet.
 
 **USB layout.** MiSTer runs Linux. Linux's generic HID driver makes one input
 device for each *type* of top-level collection, so two joysticks in one
@@ -227,7 +244,10 @@ it normally, so `key2usbmon` can check MiSTer mode on a Mac.
 V-USB headers. It feeds event bytes through the latch pins and checks the
 resulting reports and descriptors: mode selection and its time limits, both
 layouts, the MiSTer joysticks, the port-1 phantom keys, and the C128 bank in
-MiSTer mode. VICE mode's configuration and report descriptors were also compared
+MiSTer mode. It also plays the MiSTer reports into a model of the core's SHIFT and
+digit logic, before and after the May 2026 change, one event at a time as Linux
+delivers them: every digit with each SHIFT, in every order of release, and random
+typing. VICE mode's configuration and report descriptors were also compared
 byte for byte against the v1.3.0 image. Run it with `make -C hosttest`. It
 cannot test USB timing or a real host.
 
@@ -256,7 +276,8 @@ sensibly on the pad (`/` left of `*`, `−` above `+`).
 Point VICE at them with **Settings → Joystick → Keyset A / Keyset B**, then
 assign the keyset to the emulated port, and tick **Allow keyset joysticks**:
 without it VICE ignores keysets and the Numpad device, and the sticks just type
-keypad keys.
+keypad keys. Port-1 fire must read `KP_Enter` in the keyset, not `Return`; see the
+[top-level README](../../README.md#joysticks) for a Windows problem with that.
 
 Both sets use usages that **no matrix key can produce**, which is deliberate.
 A held port-1 direction grounds a row line and phantom-presses all 8 keys in
