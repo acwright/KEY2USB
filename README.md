@@ -18,6 +18,7 @@ A non-invasive **Commodore 64** expansion port cartridge that lets the machine's
   - [KEY2USB Board](#key2usb-board)
     - [Revision History](#revision-history)
 - [Firmware](#firmware)
+  - [Updating the controller firmware](#updating-the-controller-firmware)
 - [VICE Setup](#vice-setup)
   - [Joysticks](#joysticks)
   - [RESTORE](#restore)
@@ -161,6 +162,42 @@ ATmega to use `x128`'s host keys. See `Firmware/Cart/README.md`.
 - Poll `RDY`; on set, read the key byte from `PINC`/`PINB`, pulse `/CLRRDY`.
 - Run V-USB (low-speed USB 1.1); translate to USB HID usages and send an 8-byte boot-protocol keyboard report (each one twice, since V-USB cannot re-send a report the host missed).
 - Configured as a self-powered USB device.
+
+### Updating the controller firmware
+
+From v1.4.0 on, each [release](https://github.com/acwright/KEY2USB/releases) that
+changes the controller has a ready-made file, `key2usb-controller-vX.Y.Z.hex`, so
+you don't have to build anything. The same file works on the ATmega328 and the
+ATmega328P.
+
+You need a chip programmer that supports the ATmega328 or 328P, such as a TL866II+.
+The cartridge itself can't update the chip over USB.
+
+1. Check the release notes for what has changed and what has been tested.
+2. Switch the C64 off, unplug the USB cable, remove the cartridge and open the case.
+3. Take the ATmega (**U5**) out of its socket and put it in the programmer.
+4. Write the `.hex` file to the chip's program (code) memory. With
+   [minipro](https://gitlab.com/DavidGriffith/minipro), for example:
+
+       minipro -p "ATMEGA328@DIP28" -c code -w key2usb-controller-v1.4.1.hex
+
+   For an ATmega328P, use `-p "ATMEGA328P@DIP28"`. The chip's own marking says
+   which one you have.
+5. Put the chip back with its notch matching the socket's.
+
+A chip from a KEY2USB already has the right fuses, so leave them alone. A **new**
+chip won't run until they are set: LFUSE `0xFF`, HFUSE `0xDF`, EFUSE `0xFC`. With
+minipro and [`fuses.cfg`](Firmware/Controller/fuses.cfg):
+
+    minipro -p "ATMEGA328@DIP28" -c config -w fuses.cfg --fuses
+
+Reprogramming returns the controller to VICE mode. The splash screen shows the
+cartridge ROM's version, not the controller's, so it won't change. To see the
+controller's version, look at the USB device's `bcdDevice` (`1.41` = v1.4.1), for
+example with [`key2usbmon`](#software) on a Mac or `lsusb -v` on Linux.
+
+To build the firmware yourself, see the
+[controller README](Firmware/Controller/README.md).
 
 ## VICE Setup
 
@@ -391,7 +428,8 @@ In MiSTer mode:
   RUN/STOP + RESTORE works. CTRL, C=, `+`, `−`, `=`, £ and ↑ land on the keys the
   core expects, and SHIFT + 6–9 type the symbols printed on the keys. **Use
   v1.4.1 or later:** in v1.4.0 the keys 6, 7, 8, 9 and 0 don't work with C64 cores
-  from May 2026 on.
+  from May 2026 on. See
+  [Updating the controller firmware](#updating-the-controller-firmware).
 - **Both joystick ports become USB game controllers.** Set them up once in
   MiSTer's **Define Gamepad**; both sticks report identically and share one
   mapping. If the core treats them as the wrong ports, use its option to swap

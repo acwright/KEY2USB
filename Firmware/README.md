@@ -42,6 +42,10 @@ Build and flash
     cd Cart && make eeprom          # build + program the 28C64
     cd Controller && pio run -t upload   # build + program the 328 (code + fuses)
 
+To update a controller without building it, use the `.hex` file from a
+[release](https://github.com/acwright/KEY2USB/releases); see
+[Updating the controller firmware](../README.md#updating-the-controller-firmware).
+
 See each subdirectory's README for details (linker/bank layout, fuses, keymap).
 
 Notes

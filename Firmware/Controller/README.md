@@ -35,6 +35,12 @@ Build & flash (PlatformIO)
 Upload writes program memory **and** the fuses (`fuses.cfg`) each time, so a
 fresh chip is fully configured in one `pio run -t upload`.
 
+Releases from v1.4.0 on include the built `firmware.hex` as
+`key2usb-controller-vX.Y.Z.hex`, for use without PlatformIO; see
+[Updating the controller firmware](../../README.md#updating-the-controller-firmware).
+Both environments produce the same image, so one file serves both chips. To make
+the file for a release, build from a clean checkout of its tag.
+
 Fuses (one-time)
 ----------------
 For a 16 MHz crystal, no bootloader, ISP enabled, brown-out reset at 4.3 V:
