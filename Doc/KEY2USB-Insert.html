@@ -217,12 +217,12 @@
       <section>
         <h2>Assembly</h2>
         <p>
-          All through-hole. Build shortest-to-tallest so parts sit flat. The two programmed chips get
+          Build shortest-to-tallest so parts sit flat. The two programmed chips get
           <strong>sockets</strong>; the three 74LS logic ICs solder <strong>directly</strong> down.
         </p>
         <ol>
           <li>Resistors <span class="kbd">R1–R3</span>, then ceramic capacitors
-              <span class="kbd">C1–C6</span> — neither is polarized.</li>
+              <span class="kbd">C1–C6</span> — not polarized.</li>
           <li>Zener diodes <span class="kbd">D1 D2</span> — <strong>polarized.</strong> The band on
               the body must match the banded end of the silkscreen outline.</li>
           <li>The two DIP-28 sockets at <span class="kbd">U1</span> and <span class="kbd">U5</span>,
@@ -266,6 +266,11 @@
           40/80 — to VICE's <span class="kbd">x128</span> (Positional there too). To type on the
           keypad, set Joystick Port #2 to <strong>None</strong>. Use this position on a C128 only.
         </p>
+        <p class="note">
+          <strong>Test tools</strong> (repository <span class="kbd">Software/</span>): <span class="kbd">key2usbmon</span> (macOS)
+          shows what the cartridge sends, without VICE; <span class="kbd">key2usbtest.prg</span>
+          shows what VICE receives.
+        </p>
       </section>
 
     </div>
@@ -286,8 +291,7 @@
         </ol>
         <p class="note">
           While KEY2USB runs, the C64 is a dedicated keyboard; power off and remove the cartridge to
-          use it normally. RUN/STOP&nbsp;+&nbsp;RESTORE works in VICE (RESTORE arrives as
-          Page&nbsp;Up).
+          use it normally. RUN/STOP&nbsp;+&nbsp;RESTORE works in VICE.
         </p>
       </section>
 
@@ -310,6 +314,11 @@
           <tr><th>Direction</th><th>North</th><th>South</th><th>West</th><th>East</th><th>Fire</th></tr>
           <tr><td class="k">Keypad key</td><td><strong>&minus;</strong></td><td><strong>+</strong></td><td><strong>/</strong></td><td><strong>&ast;</strong></td><td><strong>enter</strong></td></tr>
         </table>
+        <p>
+          Click each, then push the <strong>joystick</strong> that way. Fire must read
+          <span class="kbd">KP_Enter</span>, not <span class="kbd">Return</span> (on Windows, use
+          <strong>VICE 3.10 or later</strong>).
+        </p>
         <p class="note">
           <strong>Worth knowing:</strong> on any C64, a stick in port 1 also presses a row of keys.
           KEY2USB holds them back, but the emulated C64 does the same itself, so an odd character may
@@ -320,7 +329,7 @@
       <section>
         <h2>MiSTer Mode (Experimental)</h2>
         <p>
-          Designed for the MiSTer's C64 core, but <strong>not yet tested on a MiSTer</strong>. Hold
+          Designed for the MiSTer's C64 core, with <strong>little testing on one</strong> so far. Hold
           <span class="kbd">M</span> while switching the C64 on, and <strong>keep holding it until the
           splash screen appears</strong>. To return to VICE mode, do the same with
           <span class="kbd">V</span>. Your choice is saved. Use the power switch; reset doesn't change
@@ -354,18 +363,13 @@
           <tr>
             <td class="k">Joystick does nothing</td>
             <td><strong>Allow keyset joysticks</strong> ticked; port 2 <strong>Numpad</strong>;
-                port 1 <strong>Keyset A</strong>, configured as above.</td>
+                port 1 <strong>Keyset A</strong>. RETURN types a space? Fix its fire key.</td>
           </tr>
           <tr>
             <td class="k">Shift stays on</td>
             <td>SHIFT LOCK is on — it is wired as LEFT SHIFT.</td>
           </tr>
         </table>
-        <p class="note">
-          Repository <span class="kbd">Software/</span>: <span class="kbd">key2usbmon</span> (macOS)
-          shows what the cartridge sends, without VICE; <span class="kbd">key2usbtest.prg</span>
-          shows what VICE receives.
-        </p>
       </section>
 
     </div>
@@ -378,7 +382,7 @@
       <strong>Store:</strong> <a href="https://www.tindie.com/stores/acwrightdesign/">tindie.com/stores/acwrightdesign</a>
       &nbsp;·&nbsp; <strong>Support:</strong> acwrightdesign@gmail.com<br>
       Hardware: CERN Open Hardware Licence v2 — Permissive.
-      &nbsp;·&nbsp; Firmware: U5 v1.4.0, U1 V1.3.0 (on the splash screen).
+      &nbsp;·&nbsp; Firmware: U5 v1.4.1, U1 V1.3.0 (on the splash screen).
     </div>
     <div class="sig">
       Stuck on a build? Please reach out<br>

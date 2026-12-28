@@ -24,7 +24,7 @@ A non-invasive **Commodore 64** expansion port cartridge that lets the machine's
   - [Verifying your setup](#verifying-your-setup)
   - [x128 (C128 native mode)](#x128-c128-native-mode)
   - [VIC-20 (xvic)](#vic-20-xvic)
-- [MiSTer (untested)](#mister-untested)
+- [MiSTer (experimental)](#mister-experimental)
 - [Software](#software)
 - [CAD](#cad)
 - [Production](#production)
@@ -65,7 +65,7 @@ If a particular C128 does not autostart, power on while holding the **C=** key t
 force C64 mode.
 
 The USB side is meant for VICE. A MiSTer FPGA running its C64 core can also act
-as the host, with some key differences; see [MiSTer](#mister-untested).
+as the host, with some key differences; see [MiSTer](#mister-experimental).
 
 ## Quick Start
 
@@ -228,6 +228,18 @@ port-2 mapping was chosen to match it exactly.
 | East  | Keypad **&ast;** |
 | Fire  | Keypad **enter** |
 
+To set each one, click it in VICE and then push the **joystick** that way. The
+C64's keys, and most compact keyboards, have no keypad to press.
+
+> **Fire must read `KP_Enter`, not `Return`.** With `Return`, the port-1 fire
+> button does nothing, and the RETURN key works as fire instead: in BASIC it
+> prints a space and never enters the line. Don't press RETURN to set it.
+>
+> **On Windows, use VICE 3.10 or later.** Earlier versions record keypad enter as
+> `Return` in this window, whichever you press. If you can't upgrade, close VICE and
+> set `KeySet1Fire=65421` in `vice.ini`, under the section for your emulator
+> (`[C64SC]` for `x64sc`).
+
 Port 1 uses keypad *symbols* rather than digits or function keys for two
 reasons: the digits are already claimed by the Numpad device serving port 2,
 and VICE's positional keymap binds F12 to RESTORE, so a function-key keyset
@@ -340,16 +352,19 @@ Two caveats:
   (the keypad digits, via the Numpad device) at it; the port-1 keyset has nothing
   to connect to.
 
-## MiSTer (untested)
+## MiSTer (experimental)
 
 KEY2USB can also feed a **MiSTer FPGA** running its C64 core: the real C64 (with
 the cartridge) supplies the keyboard, and the USB cable goes to the MiSTer instead
-of a PC. **This has not been tested.** Everything below comes from reading the
-C64 core's keyboard source
+of a PC. **Treat this as experimental.** We have no MiSTer to test on. One user
+tried controller firmware v1.4.0 on a MiSTer: RESTORE and the joysticks worked in
+MiSTer mode, but 6, 7, 8, 9 and 0 did nothing. v1.4.1 should fix those keys, but it
+has not been run on hardware yet. Everything else below comes from reading the C64
+core's keyboard source
 (`rtl/fpga64_keyboard.vhd` in
 [MiSTer-devel/C64_MiSTer](https://github.com/MiSTer-devel/C64_MiSTer)) and the
 [MiSTer keyboard documentation](https://mister-devel.github.io/MkDocs_MiSTer/basics/keyboard/),
-as of December 2026. It is plausible, not confirmed.
+as of December 2026.
 
 There are two ways to use it: the controller's **MiSTer mode** (controller
 firmware v1.4.0 and later), or the normal **VICE mode** with MiSTer's own key
@@ -374,7 +389,9 @@ In MiSTer mode:
 
 - **The keys follow the MiSTer C64 core's layout.** RESTORE is sent as F11, so
   RUN/STOP + RESTORE works. CTRL, C=, `+`, `−`, `=`, £ and ↑ land on the keys the
-  core expects, and SHIFT + 6–9 type the symbols printed on the keys.
+  core expects, and SHIFT + 6–9 type the symbols printed on the keys. **Use
+  v1.4.1 or later:** in v1.4.0 the keys 6, 7, 8, 9 and 0 don't work with C64 cores
+  from May 2026 on.
 - **Both joystick ports become USB game controllers.** Set them up once in
   MiSTer's **Define Gamepad**; both sticks report identically and share one
   mapping. If the core treats them as the wrong ports, use its option to swap
