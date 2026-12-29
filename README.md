@@ -273,9 +273,17 @@ C64's keys, and most compact keyboards, have no keypad to press.
 > prints a space and never enters the line. Don't press RETURN to set it.
 >
 > **On Windows, use VICE 3.10 or later.** Earlier versions record keypad enter as
-> `Return` in this window, whichever you press. If you can't upgrade, close VICE and
-> set `KeySet1Fire=65421` in `vice.ini`, under the section for your emulator
-> (`[C64SC]` for `x64sc`).
+> `Return` in this window, even when you push the fire button. If you can't upgrade,
+> set it by hand:
+>
+> 1. Set the four directions as above, and set Fire to any other key as a
+>    placeholder.
+> 2. Choose **Preferences → Save settings**, then close VICE.
+> 3. Open `%APPDATA%\vice\vice.ini` in a text editor. Under the section for your
+>    emulator (`[C64SC]` for `x64sc`), change the `KeySet1Fire` line to
+>    `KeySet1Fire=65421`. VICE calls Keyset A `KeySet1` in this file.
+> 4. Save the file and start VICE. **Configure Keyset A** now shows `KP_Enter` for
+>    Fire. Don't set Fire in that window again, or it goes back to `Return`.
 
 Port 1 uses keypad *symbols* rather than digits or function keys for two
 reasons: the digits are already claimed by the Numpad device serving port 2,
